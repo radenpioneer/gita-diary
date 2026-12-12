@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="id">
 	<head>
 		<meta charset="utf-8" />
-		<meta name="viewport" content="width=device-width" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 		<link rel="icon" href="/favicon.ico" />
 		<meta name="generator" content={Astro.generator} />
-		<title>Astro Basics</title>
+		<title>{Astro.props.title ?? 'Catatan'}</title>
 	</head>
 	<body>
 		<slot />
@@ -18,6 +18,20 @@
 	body {
 		margin: 0;
 		width: 100%;
-		height: 100%;
+		min-height: 100%;
+		background: var(--paper);
+		color: var(--ink);
+		font-family: Georgia, 'Times New Roman', serif;
+	}
+	:global(:root) { color-scheme: light dark; --paper: #f7f3e9; --ink: #25231f; --muted: #756f64; --line: #dfd8ca; --accent: #8a4938; }
+	:global(*) { box-sizing: border-box; }
+	:global(body) { margin: 0; min-width: 20rem; min-height: 100vh; }
+	:global(a) { color: inherit; }
+	:global(:focus-visible) { outline: 3px solid var(--accent); outline-offset: 3px; }
+	@media (prefers-color-scheme: dark) {
+		:global(:root) { --paper: #1f211f; --ink: #eee9df; --muted: #b3ac9f; --line: #444640; --accent: #e1a18e; }
+	}
+	@media (prefers-reduced-motion: reduce) {
+		:global(*), :global(*::before), :global(*::after) { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 	}
 </style>
