@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
-import { access, mkdir, readFile, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 const root = process.cwd();
@@ -76,6 +78,126 @@ async function captureViewports() {
   }
 }
 
+async function verifyMobileKeyboardFocus() {
+  const chrome = process.env.CHROME_BIN ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  if (!existsSync(chrome)) {
+    console.log('Mobile keyboard focus test skipped; Chrome unavailable.');
+    return;
+  }
+  const routes = new Map([
+    ['/archive/2027/', path.join(output, 'archive/2027/index.html')],
+    ['/entry/new-year-two/', path.join(output, 'entry/new-year-two/index.html')],
+  ]);
+  let server;
+  let serverListening = false;
+  let profile;
+  let browser;
+  let socket;
+  let browserError;
+  let commandId = 0;
+  const pending = new Map();
+  try {
+    server = createServer(async (request, response) => {
+      const route = new URL(request.url, 'http://localhost').pathname;
+      const file = routes.get(route);
+      if (request.method !== 'GET' || !file) {
+        response.statusCode = 404;
+        response.end('not found');
+        return;
+      }
+      response.setHeader('content-type', 'text/html; charset=utf-8');
+      response.end(await readFile(file));
+    });
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    serverListening = true;
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    profile = await mkdtemp(path.join(os.tmpdir(), 'gita-diary-ticket-07-'));
+    browser = spawn(chrome, [
+      '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+      '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank',
+    ], { stdio: 'ignore' });
+    browser.once('error', (error) => { browserError = error; });
+    const portFile = path.join(profile, 'DevToolsActivePort');
+    let port;
+    for (let attempt = 0; attempt < 100 && !port; attempt += 1) {
+      if (browserError) throw browserError;
+      try { port = (await readFile(portFile, 'utf8')).split('\n')[0]; }
+      catch { await new Promise((resolve) => setTimeout(resolve, 100)); }
+    }
+    assert.ok(port, 'Chrome starts its local DevTools endpoint');
+    const targets = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
+    const pageTarget = targets.find(({ type }) => type === 'page');
+    assert.ok(pageTarget?.webSocketDebuggerUrl, 'Chrome exposes a page target');
+    socket = new WebSocket(pageTarget.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      socket.addEventListener('open', resolve, { once: true });
+      socket.addEventListener('error', reject, { once: true });
+    });
+    socket.addEventListener('message', ({ data }) => {
+      const message = JSON.parse(data);
+      const result = pending.get(message.id);
+      if (!result) return;
+      pending.delete(message.id);
+      message.error ? result.reject(new Error(message.error.message)) : result.resolve(message.result);
+    });
+
+    const command = (method, params = {}) => new Promise((resolve, reject) => {
+      const id = ++commandId;
+      pending.set(id, { resolve, reject });
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+    const evaluate = async (expression) => {
+      const result = await command('Runtime.evaluate', { expression, returnByValue: true });
+      if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
+      return result.result.value;
+    };
+    const pressTab = async () => {
+      const event = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 };
+      await command('Input.dispatchKeyEvent', { ...event, type: 'keyDown' });
+      await command('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+    };
+    const navigate = async (route) => {
+      await command('Page.navigate', { url: origin + route });
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        if (await evaluate('document.readyState') === 'complete' &&
+            await evaluate('location.pathname') === route) return;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.fail('Chrome did not load ' + route);
+    };
+    const assertFocusedWithVisibleRing = async (href) => {
+      assert.equal(await evaluate('document.activeElement.getAttribute("href")'), href);
+      assert.equal(await evaluate('getComputedStyle(document.activeElement).outlineStyle'), 'solid');
+      assert.equal(await evaluate('getComputedStyle(document.activeElement).outlineWidth'), '3px');
+    };
+
+    await command('Page.enable');
+    await command('Runtime.enable');
+    await command('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await navigate('/archive/2027/');
+    for (let index = 0; index < 5; index += 1) await pressTab();
+    await assertFocusedWithVisibleRing('/archive/2027/01/03/');
+    await navigate('/entry/new-year-two/');
+    for (let index = 0; index < 4; index += 1) await pressTab();
+    await assertFocusedWithVisibleRing('/entry/new-year-one/');
+    await pressTab();
+    await assertFocusedWithVisibleRing('/entry/after-gap/');
+    console.log('Chrome verified Tab focus rings on archive-day and adjacent-entry links at 390×844.');
+  } finally {
+    socket?.close();
+    if (browser?.pid && browser.exitCode === null && browser.signalCode === null) {
+      const exited = new Promise((resolve) => browser.once('exit', resolve));
+      browser.kill();
+      await exited;
+    }
+    if (profile) await rm(profile, { recursive: true, force: true });
+    if (serverListening) await new Promise((resolve) => server.close(resolve));
+  }
+}
+
 try {
   await assert.rejects(access(fixturePath), { code: 'ENOENT' }, 'never overwrite an existing local fixture');
   await assert.rejects(access(cloudflareDirectory), { code: 'ENOENT' }, 'never alter existing Cloudflare output');
@@ -140,6 +262,7 @@ try {
   assertContrast('#eee9df', '#1f211f');
   assertContrast('#b3ac9f', '#1f211f');
   assertContrast('#e1a18e', '#1f211f');
+  await verifyMobileKeyboardFocus();
   await captureViewports();
   console.log('Archive behavior checks passed: WIB year/month/day routes, skipped days, same-day entries, year boundary and adjacent links.');
 } finally {
