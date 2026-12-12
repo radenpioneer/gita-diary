@@ -24,3 +24,17 @@ Consult these guides before working on related tasks:
 - [Adding or managing content](https://docs.astro.build/en/guides/content-collections/)
 - [Adding styles or using Tailwind](https://docs.astro.build/en/guides/styling/)
 - [Supporting multiple languages](https://docs.astro.build/en/guides/internationalization/)
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in `.scratch/`. See `docs/agents/issue-tracker.md` when publishing, fetching, or updating them.
+
+### Triage labels
+
+Use the five default triage labels. See `docs/agents/triage-labels.md` when reading or assigning a ticket status.
+
+### Domain docs
+
+This repo uses a single-context layout. See `docs/agents/domain.md` before exploring the domain or proposing a domain change.

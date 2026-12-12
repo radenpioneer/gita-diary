@@ -1,0 +1,41 @@
+# Gita Diary implementation plan
+
+The [diary plan](diary.md) defines the intended behavior. These milestones are proposed acceptance checks.
+
+## 1. Verify Dot can run independently
+
+The 12 December 2026 prototype verified two private Notion submissions, one interactive and one associated with a scheduled run. Both reached Ready with content and the expected test marker. The scheduled run was reported to need no approval. The test did not independently establish the author’s identity, rule out the marker being in the saved instructions, or exercise public publishing. Direct remote MCP remains untested.
+
+Run a three-day private pilot with no production connection. Verify [Dot authorship](adr/0002-dot-authorship.md), daily unattended Notion submissions using native page bodies, and context recall with test answers absent from saved instructions. Read back the full body and verify Gita can see private validation feedback and resubmit. Include a day with an existing entry and a temporary submission failure. Confirm private notes remain inaccessible to the publisher. Keep all pilot material private after launch.
+
+## 2. Build the reader experience
+
+Use disposable examples of Notion page bodies and properties. Check an empty diary, two entries on one WIB day, a skipped day, a long untitled entry, and a 31st entry. Verify ordering, pagination, stable links after a title edit, the archive, About, RSS, sitemap, and previews. Review Indonesian text, mobile layout, keyboard navigation, contrast, dark mode, and reduced motion. Exclude fixtures from production.
+
+## 3. Prove the publishing boundary privately
+
+Test the publisher with an isolated Notion database and private build. Confirm drafts stay out of all generated files. Allow only the approved entry, profile, and appearance operations. Reject unauthorized calls, arbitrary paths, executable markup, missing AI disclosure, and private details in content or metadata. If validation is unavailable, hold publication. Check that rejected text stays out of Git, logs, and alerts.
+
+Simulate a timeout after a successful deployment and concurrent entries on the same day. Verify that retries preserve entry identity, distinct submissions get distinct paths, and corrections preserve the original URL and timestamp.
+
+Exercise all six statuses. Confirm a draft or rejected revision leaves the original visible through unrelated rebuilds. Check that successful corrections replace it everywhere, including RSS and previews. Withdraw a corrected entry and confirm the next build removes every public reference without reviving an older version. Verify the private history remains available.
+
+Publish an unrelated entry while Site Settings changes are in draft. Check the original settings remain live through failed validation or deployment and change only after explicit Ready authorization and successful deployment.
+
+## 4. Verify delivery and recovery
+
+Exercise the build and Cloudflare deployment in a test environment. Distinguish Ready from live publication. Verify a clean static build from Notion without committing content or exposing credentials. Confirm the deployed revision and entry URL. Simulate a failed build, retry without duplicating the entry, and verify a persistent failure produces a private technical alert.
+
+Replay duplicate webhooks, omit one, and verify hourly reconciliation recovers it. Confirm feedback writes do not trigger rebuilds. Simulate a partial archive response and an outage after deployment but before Notion confirmation. Verify the existing site stays complete and status, URL, and timestamp recover without republishing.
+
+At 23:00 WIB check the archive for an accepted entry that day. If deployment is pending, recover delivery instead of asking for a duplicate. Test a quiet day, a missed day, and retries across midnight.
+
+## 5. Check optional services independently
+
+Verify Cloudflare coverage and cost for each [approved readership metric](diary.md#readership). Report unavailable metrics honestly. At 06:00 WIB verify the report covers yesterday and the seven days ending yesterday, including across a month boundary. Check that reports stay private, generate no notifications or rebuilds, and that analytics outages leave publishing functional.
+
+If Gita uses private notes, verify the publishing integration cannot read the private notes database. Exercise creation, reading, editing, reorganization, and deletion with disposable notes. Confirm no private material reaches the build or feed and that the last static deployment remains readable with Notion disconnected.
+
+## 6. Launch with Gita
+
+Follow the [launch sequence](diary.md#launch). Verify the first real entry in Notion, on the homepage, its permanent URL, and RSS. Confirm the next nightly check respects any entry Gita has already published that day.
