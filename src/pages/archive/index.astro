@@ -1,0 +1,8 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import ArchivePage from '../../components/ArchivePage.astro';
+import { getEntries } from '../../lib/entries';
+import { getArchiveYears } from '../../lib/reading-archive';
+const years = getArchiveYears(await getEntries());
+---
+<Layout title="Arsip — Catatan"><ArchivePage title="Arsip" years={years} /></Layout>

@@ -1,0 +1,16 @@
+---
+import Layout from '../../../../layouts/Layout.astro';
+import ArchivePage from '../../../../components/ArchivePage.astro';
+import { getEntries } from '../../../../lib/entries';
+import { getArchiveYears } from '../../../../lib/reading-archive';
+export async function getStaticPaths() {
+	const years = getArchiveYears(await getEntries());
+	return years.flatMap((year) => year.months.map((month) => ({
+		params: { year: year.key, month: month.key }, props: { years, year, month },
+	})));
+}
+const { years: allYears, year, month } = Astro.props;
+---
+<Layout title={month.label + ' ' + year.key + ' — Arsip'}>
+	<ArchivePage title={month.label + ' ' + year.key} years={allYears} year={year} month={month} />
+</Layout>

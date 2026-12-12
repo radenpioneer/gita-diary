@@ -1,0 +1,67 @@
+---
+import { archivePath, type ArchiveDay, type ArchiveMonth, type ArchiveYear } from '../lib/reading-archive';
+import { formatWibDate, getEntryLabel } from '../lib/entries';
+
+type Props = { title: string; years: ArchiveYear[]; year?: ArchiveYear; month?: ArchiveMonth; day?: ArchiveDay };
+const { title, years, year, month, day } = Astro.props;
+const visibleDays = day ? [day] : month ? month.days : year ? year.months.flatMap((item) => item.days) : [];
+function monthForDay(key: string): string { return key.split('-')[1] ?? ''; }
+---
+
+<main class="archive">
+	<nav aria-label="Navigasi utama"><a href="/">Catatan</a><span aria-hidden="true"> / </span><a href="/archive/">Arsip</a></nav>
+	<header><h1>{title}</h1><p>Jelajahi tulisan berdasarkan tanggal terbit.</p></header>
+	{years.length === 0 ? <p class="empty">Belum ada tulisan untuk diarsipkan.</p> : (
+		<div class="archive-layout">
+			<aside aria-label="Navigasi arsip tanggal">
+				{years.map((item) => (
+					<section>
+						<h2><a href={archivePath(item.key) + '/'}>{item.key}</a></h2>
+						<ul>{item.months.map((itemMonth) => (
+							<li><a href={archivePath(item.key, itemMonth.key) + '/'}>{itemMonth.label}</a>
+								<ul>{itemMonth.days.map((itemDay) => (
+									<li><a href={archivePath(item.key, itemMonth.key, itemDay.key) + '/'}>{itemDay.label}</a></li>
+								))}</ul>
+							</li>
+						))}</ul>
+					</section>
+				))}
+			</aside>
+			{visibleDays.length > 0 && <section class="entries" aria-label="Tulisan pada arsip">
+				{visibleDays.map((itemDay) => (
+					<section class="day">
+						<h2><a href={archivePath(
+							year!.key,
+							month?.key ?? year!.months.find((itemMonth) => itemMonth.days.includes(itemDay))?.key,
+							itemDay.key,
+						) + '/'}>{itemDay.label}</a></h2>
+						<ul>{itemDay.entries.map((entry) => (
+							<li><a href={'/entry/' + entry.id + '/'}>{getEntryLabel(entry)}</a>
+								<time datetime={entry.publishedAt}>{formatWibDate(entry.publishedAt)} · WIB</time>
+							</li>
+						))}</ul>
+					</section>
+				))}
+			</section>}
+		</div>
+	)}
+</main>
+
+<style>
+	.archive { max-width: 64rem; margin: 0 auto; padding: 1.25rem 1rem 4rem; }
+	nav { border-bottom: 1px solid var(--line); padding: .4rem 0 1rem; margin-bottom: 2rem; color: var(--accent); font: 600 .9rem/1.4 system-ui, sans-serif; }
+	header { margin-bottom: 2rem; }
+	h1 { font-size: clamp(2rem, 6vw, 3rem); margin: 0 0 .5rem; letter-spacing: -.035em; }
+	header p, time { color: var(--muted); font: .9rem/1.5 system-ui, sans-serif; }
+	.archive-layout { display: grid; grid-template-columns: minmax(12rem, .8fr) minmax(0, 2fr); gap: clamp(1.5rem, 5vw, 4rem); }
+	aside { border-right: 1px solid var(--line); padding-right: 1rem; font: .9rem/1.6 system-ui, sans-serif; }
+	aside h2 { font-size: 1rem; }
+	ul { padding-left: 1.25rem; }
+	li { margin: .45rem 0; }
+	a { color: var(--accent); text-decoration-thickness: .08em; text-underline-offset: .18em; }
+	.day { border-bottom: 1px solid var(--line); padding: .25rem 0 1.25rem; margin-bottom: 1rem; }
+	.day h2 { font-size: 1rem; font-weight: 600; }
+	.day time { display: block; font-size: .78rem; }
+	.empty { color: var(--muted); }
+	@media (max-width: 40rem) { .archive-layout { grid-template-columns: 1fr; gap: 1rem; } aside { border-right: 0; border-bottom: 1px solid var(--line); padding: 0 0 1rem; } }
+</style>
