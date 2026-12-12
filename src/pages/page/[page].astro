@@ -1,0 +1,21 @@
+---
+import DiaryIndex from '../../components/diary-index/DiaryIndex.astro';
+import Layout from '../../layouts/Layout.astro';
+import { getEntries } from '../../lib/entries';
+import { DIARY_INDEX_PAGE_SIZE } from '../../lib/diary-index.js';
+
+export async function getStaticPaths() {
+  const entries = await getEntries();
+  const totalPages = Math.ceil(entries.length / DIARY_INDEX_PAGE_SIZE);
+  return Array.from({ length: Math.max(0, totalPages - 1) }, (_, index) => ({
+    params: { page: String(index + 2) },
+  }));
+}
+
+const page = Number(Astro.params.page);
+const entries = await getEntries();
+---
+
+<Layout title={`Catatan · Halaman ${page}`}>
+  <DiaryIndex entries={entries} page={page} />
+</Layout>

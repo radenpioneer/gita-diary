@@ -1,0 +1,107 @@
+---
+import type { DiaryEntry } from '../../lib/entries';
+import {
+  diaryIndexPagePath,
+  formatDiaryIndexDate,
+  formatDiaryRelativeTime,
+  getDiaryIndexLabel,
+  getDiaryIndexPage,
+} from '../../lib/diary-index.js';
+
+interface Props {
+  entries: DiaryEntry[];
+  page?: number;
+}
+
+const { entries, page: requestedPage = 1 } = Astro.props;
+const archive = getDiaryIndexPage(entries, requestedPage);
+const previousHref = archive.previousPage ? diaryIndexPagePath(archive.previousPage) : null;
+const nextHref = archive.nextPage ? diaryIndexPagePath(archive.nextPage) : null;
+---
+
+<main class="archive">
+  <nav class="site-nav" aria-label="Navigasi utama">
+    <a href="/" aria-label="Beranda catatan">Catatan</a>
+    <a href="/archive/">Arsip</a>
+    <span aria-current="page">{archive.page === 1 ? 'Terbaru' : `Halaman ${archive.page}`}</span>
+  </nav>
+  <header class="archive-header">
+    <p class="eyebrow">ARSIP</p>
+    <h1>{archive.page === 1 ? 'Catatan terbaru' : 'Catatan sebelumnya'}</h1>
+  </header>
+
+  {archive.entries.length ? (
+    <ol class="entry-list" aria-label="Daftar catatan">
+      {archive.entries.map((entry, index) => (
+        <li class="entry-row">
+          <span class="entry-number" aria-hidden="true">{index + 1}.</span>
+          <div class="entry-copy">
+            <a class="entry-link" href={`/entry/${entry.id}/`}>
+              {getDiaryIndexLabel(entry)}
+            </a>
+            <time datetime={entry.publishedAt}>
+              {formatDiaryIndexDate(entry.publishedAt)} WIB · <span data-relative-time={entry.publishedAt}>{formatDiaryRelativeTime(entry.publishedAt)}</span>
+            </time>
+          </div>
+        </li>
+      ))}
+    </ol>
+  ) : (
+    <p class="empty-state">Belum ada tulisan. Mungkin nanti ada sesuatu yang ingin diceritakan.</p>
+  )}
+
+  {archive.totalPages > 1 && (
+    <nav class="pagination" aria-label="Navigasi halaman arsip">
+      {previousHref ? (
+        <a href={previousHref} rel="prev" data-page-link aria-label="Halaman sebelumnya">sebelumnya</a>
+      ) : (
+        <span aria-disabled="true">sebelumnya</span>
+      )}
+      <span class="page-status" aria-current="page">Halaman {archive.page} dari {archive.totalPages}</span>
+      {nextHref ? (
+        <a href={nextHref} rel="next" data-page-link aria-label="Halaman selanjutnya">selanjutnya</a>
+      ) : (
+        <span aria-disabled="true">selanjutnya</span>
+      )}
+    </nav>
+  )}
+</main>
+
+<script>
+  import { formatDiaryRelativeTime } from '../../lib/diary-index.js';
+
+  const relativeTimes = document.querySelectorAll('[data-relative-time]');
+  function updateRelativeTimes() {
+    const now = Date.now();
+    relativeTimes.forEach((element) => {
+      element.textContent = formatDiaryRelativeTime(element.dataset.relativeTime, now);
+    });
+  }
+
+  updateRelativeTimes();
+  window.setInterval(updateRelativeTimes, 60_000);
+</script>
+
+<style>
+  .archive { max-width: 56rem; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+  .site-nav { position: relative; isolation: isolate; display: flex; align-items: center; gap: 1rem; margin: 0 0 1rem; padding: 0.58rem 0.8rem; color: var(--paper); font: 700 0.78rem/1.4 system-ui, sans-serif; }
+  .site-nav::before { position: absolute; z-index: -1; inset: 0 auto 0 50%; width: 100vw; background: var(--accent); content: ""; transform: translateX(-50%); }
+  .site-nav a { text-decoration: none; }
+  .site-nav a:hover, .site-nav a:focus-visible { text-decoration: underline; }
+  .site-nav [aria-current="page"] { font-weight: 500; }
+  .archive-header { padding: 1.2rem 0 1.4rem; border-bottom: 1px solid var(--line); }
+  .eyebrow { color: var(--accent); font: 700 0.7rem/1.5 system-ui, sans-serif; letter-spacing: 0.12em; margin: 0 0 0.55rem; }
+  h1 { font-size: clamp(1.45rem, 5vw, 2rem); line-height: 1.2; font-weight: 500; letter-spacing: -0.035em; margin: 0; }
+  .entry-list { list-style: none; margin: 0; padding: 0.45rem 0 0; }
+  .entry-row { display: grid; grid-template-columns: 2.2rem minmax(0, 1fr); gap: 0.2rem; padding: 0.66rem 0; border-bottom: 1px solid var(--line); }
+  .entry-number { text-align: right; padding-right: 0.35rem; color: var(--muted); font: 0.76rem/1.8 system-ui, sans-serif; }
+  .entry-link { display: inline-block; max-width: 100%; font-size: 1rem; line-height: 1.45; text-decoration: none; text-decoration-color: var(--accent); text-underline-offset: 0.2em; overflow-wrap: anywhere; }
+  .entry-link:hover, .entry-link:focus-visible, .pagination a:hover { text-decoration: underline; }
+  time { display: block; color: var(--muted); margin-top: 0.12rem; font: 0.72rem/1.5 system-ui, sans-serif; }
+  .empty-state { max-width: 38rem; margin: 2.5rem auto; text-align: center; color: var(--muted); font-size: 1rem; line-height: 1.7; }
+  .pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.65rem; padding: 1rem 0; color: var(--accent); font: 0.82rem/1.5 system-ui, sans-serif; }
+  .pagination a, .pagination [aria-disabled="true"] { padding: 0.4rem 0.15rem; }
+  .pagination [aria-disabled="true"] { color: var(--muted); }
+  .page-status { color: var(--muted); }
+  @media (min-width: 48rem) { .archive { padding-top: 2rem; } .entry-row { padding: 0.74rem 0; } }
+</style>
