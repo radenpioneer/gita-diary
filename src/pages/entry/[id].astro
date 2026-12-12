@@ -1,34 +1,48 @@
 ---
 import Layout from '../../layouts/Layout.astro';
+import EntryBody from '../../components/EntryBody.astro';
 import { formatWibDate, getEntries } from '../../lib/entries';
+import { archivePath, getEntryNavigation, getWibDateKey } from '../../lib/reading-archive';
 
 export async function getStaticPaths() {
 	const entries = await getEntries();
+	const navigation = getEntryNavigation(entries);
 	return entries.map((entry) => ({
 		params: { id: entry.id },
-		props: { entry },
+		props: {
+			entry,
+			availableEntryIds: entries.map((item) => item.id),
+			...navigation.get(entry.id),
+		},
 	}));
 }
 
-const { entry } = Astro.props;
+const { entry, previous, next, availableEntryIds } = Astro.props;
 const heading = entry.title ?? 'Catatan';
 const paragraphs = entry.content.split(/\n\s*\n/).filter(Boolean);
+const [year, month, day] = getWibDateKey(entry.publishedAt).split('-');
 ---
 
 <Layout title={`${heading} — Catatan`}>
 	<main class="reader">
 		<nav class="site-nav" aria-label="Navigasi utama">
 			<a href="/">Catatan</a>
+			<span aria-hidden="true"> / </span>
+			<a href={archivePath(year) + '/'}>Arsip {year}</a>
+			<span aria-hidden="true"> / </span>
+			<a href={archivePath(year, month, day) + '/'}>{formatWibDate(entry.publishedAt)}</a>
 		</nav>
 		<article>
 			<header class="entry-header">
 				{entry.title && <h1>{entry.title}</h1>}
 				<time datetime={entry.publishedAt}>{formatWibDate(entry.publishedAt)} · WIB</time>
 			</header>
-			<div class="entry-body">
-				{paragraphs.map((paragraph) => <p>{paragraph}</p>)}
-			</div>
+			<EntryBody paragraphs={paragraphs} availableEntryIds={availableEntryIds} />
 		</article>
+		<nav class="entry-navigation" aria-label="Navigasi tulisan">
+			{previous ? <a class="older" href={'/entry/' + previous.id + '/'}>← Sebelumnya: {previous.title ?? 'Catatan'}</a> : <span />}
+			{next ? <a class="newer" href={'/entry/' + next.id + '/'}>Selanjutnya: {next.title ?? 'Catatan'} →</a> : <span />}
+		</nav>
 		<p class="back-link"><a href="/">← Kembali ke daftar</a></p>
 	</main>
 </Layout>
@@ -40,8 +54,11 @@ const paragraphs = entry.content.split(/\n\s*\n/).filter(Boolean);
 	.entry-header { margin-bottom: 2.5rem; }
 	h1 { font-size: clamp(2rem, 8vw, 3.25rem); line-height: 1.08; letter-spacing: -0.04em; margin: 0 0 1rem; font-weight: 600; }
 	time { color: var(--muted); font: 0.82rem/1.5 system-ui, sans-serif; }
-	.entry-body { font-size: clamp(1.12rem, 2vw, 1.3rem); line-height: 1.85; overflow-wrap: anywhere; }
-	.entry-body p { margin: 0 0 1.5em; }
-	.back-link { border-top: 1px solid var(--line); padding-top: 1rem; margin-top: 4rem; font: 0.9rem/1.5 system-ui, sans-serif; }
+	:global(.entry-body) { font-size: clamp(1.12rem, 2vw, 1.3rem); line-height: 1.85; overflow-wrap: anywhere; }
+	:global(.entry-body p) { margin: 0 0 1.5em; }
+	.entry-navigation { display: flex; justify-content: space-between; gap: 1rem; border-top: 1px solid var(--line); padding-top: 1rem; margin-top: 4rem; font: 0.9rem/1.5 system-ui, sans-serif; }
+	.entry-navigation .newer { text-align: right; }
+	.back-link { padding-top: 1rem; margin-top: 1rem; font: 0.9rem/1.5 system-ui, sans-serif; }
+	@media (max-width: 30rem) { .entry-navigation { flex-direction: column; } .entry-navigation .newer { text-align: left; } }
 	@media (min-width: 48rem) { .reader { padding-top: 2rem; } }
 </style>
