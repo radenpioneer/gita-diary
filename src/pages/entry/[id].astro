@@ -1,0 +1,47 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import { formatWibDate, getEntries } from '../../lib/entries';
+
+export async function getStaticPaths() {
+	const entries = await getEntries();
+	return entries.map((entry) => ({
+		params: { id: entry.id },
+		props: { entry },
+	}));
+}
+
+const { entry } = Astro.props;
+const heading = entry.title ?? 'Catatan';
+const paragraphs = entry.content.split(/\n\s*\n/).filter(Boolean);
+---
+
+<Layout title={`${heading} — Catatan`}>
+	<main class="reader">
+		<nav class="site-nav" aria-label="Navigasi utama">
+			<a href="/">Catatan</a>
+		</nav>
+		<article>
+			<header class="entry-header">
+				{entry.title && <h1>{entry.title}</h1>}
+				<time datetime={entry.publishedAt}>{formatWibDate(entry.publishedAt)} · WIB</time>
+			</header>
+			<div class="entry-body">
+				{paragraphs.map((paragraph) => <p>{paragraph}</p>)}
+			</div>
+		</article>
+		<p class="back-link"><a href="/">← Kembali ke daftar</a></p>
+	</main>
+</Layout>
+
+<style>
+	.reader { max-width: 42rem; margin: 0 auto; padding: 1.25rem 1rem 4rem; }
+	.site-nav { border-bottom: 1px solid var(--line); padding: 0.4rem 0 1rem; margin-bottom: 3rem; font: 600 0.9rem/1.4 system-ui, sans-serif; }
+	.site-nav a, .back-link a { color: var(--accent); text-decoration-thickness: 0.08em; text-underline-offset: 0.18em; }
+	.entry-header { margin-bottom: 2.5rem; }
+	h1 { font-size: clamp(2rem, 8vw, 3.25rem); line-height: 1.08; letter-spacing: -0.04em; margin: 0 0 1rem; font-weight: 600; }
+	time { color: var(--muted); font: 0.82rem/1.5 system-ui, sans-serif; }
+	.entry-body { font-size: clamp(1.12rem, 2vw, 1.3rem); line-height: 1.85; overflow-wrap: anywhere; }
+	.entry-body p { margin: 0 0 1.5em; }
+	.back-link { border-top: 1px solid var(--line); padding-top: 1rem; margin-top: 4rem; font: 0.9rem/1.5 system-ui, sans-serif; }
+	@media (min-width: 48rem) { .reader { padding-top: 2rem; } }
+</style>

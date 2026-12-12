@@ -8,6 +8,7 @@
 	"scripts": {
 		"dev": "astro dev",
 		"build": "astro build",
+		"test:reader": "node scripts/check-reader-build.mjs",
 		"preview": "astro build && astro preview",
 		"astro": "astro",
 		"generate-types": "cf workers types",

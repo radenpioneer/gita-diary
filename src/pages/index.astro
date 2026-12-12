@@ -1,11 +1,46 @@
 ---
-import Welcome from '../components/Welcome.astro';
 import Layout from '../layouts/Layout.astro';
+import { formatWibDate, getEntries, getEntryLabel } from '../lib/entries';
 
-// Welcome to Astro! Wondering what to do next? Check out the Astro documentation at https://docs.astro.build
-// Don't want to use any of this? Delete everything in this file, the `assets`, `components`, and `layouts` directories, and start fresh.
+const entries = await getEntries();
 ---
 
-<Layout>
-	<Welcome />
+<Layout title="Catatan">
+	<main class="archive">
+		<header class="archive-header">
+			<p class="eyebrow">ARSIP</p>
+			<h1>Catatan terbaru</h1>
+		</header>
+
+		{entries.length ? (
+			<ol class="entry-list">
+				{entries.map((entry, index) => (
+					<li>
+						<span class="entry-number" aria-hidden="true">{index + 1}.</span>
+						<div>
+							<a class="entry-link" href={`/entry/${entry.id}/`}>{getEntryLabel(entry)}</a>
+							<time datetime={entry.publishedAt}>{formatWibDate(entry.publishedAt)} · WIB</time>
+						</div>
+					</li>
+				))}
+			</ol>
+		) : (
+			<p class="empty-state">Belum ada tulisan. Mungkin nanti ada sesuatu yang ingin diceritakan.</p>
+		)}
+	</main>
 </Layout>
+
+<style>
+	.archive { max-width: 56rem; margin: 0 auto; padding: 2rem 1rem 4rem; }
+	.archive-header { padding: 1rem 0 2rem; border-bottom: 1px solid var(--line); }
+	.eyebrow { color: var(--accent); font: 700 0.72rem/1.5 system-ui, sans-serif; letter-spacing: 0.12em; margin: 0 0 1rem; }
+	h1 { font-size: clamp(1.65rem, 6vw, 2.5rem); line-height: 1.15; font-weight: 500; letter-spacing: -0.035em; max-width: 18ch; margin: 0; }
+	.entry-list { list-style: none; margin: 0; padding: 0.5rem 0 0; }
+	.entry-list li { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); gap: 0.2rem; padding: 0.9rem 0; border-bottom: 1px solid var(--line); }
+	.entry-number { text-align: right; padding-right: 0.4rem; color: var(--muted); font: 0.78rem/1.8 system-ui, sans-serif; }
+	.entry-link { display: inline-block; font-size: 1.1rem; line-height: 1.5; text-decoration: none; text-decoration-color: var(--accent); text-underline-offset: 0.2em; }
+	.entry-link:hover, .entry-link:focus-visible { text-decoration: underline; }
+	time { display: block; color: var(--muted); margin-top: 0.18rem; font: 0.76rem/1.5 system-ui, sans-serif; }
+	.empty-state { max-width: 38rem; margin: 3rem auto; text-align: center; color: var(--muted); font-size: 1.05rem; line-height: 1.7; }
+	@media (min-width: 48rem) { .archive { padding-top: 3rem; } .entry-list li { padding: 1rem 0; } }
+</style>
