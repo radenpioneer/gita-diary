@@ -60,7 +60,9 @@ export async function deployCodeRelease({ commit, active, readBaseline, build, u
 		// The provider may have accepted the promotion even if the response was lost.
 		if (await active() !== candidate) throw new Error('Cloudflare promotion did not complete.');
 	}
-	if (!await verify({ version: candidate, proof, required: true })) {
+	let confirmed = false;
+	try { confirmed = await verify({ version: candidate, proof, required: true }); } catch { /* fail closed and roll back below */ }
+	if (!confirmed) {
 		// Roll back only a deployment we can still prove is ours.
 		if (await active() === candidate) await promote({ expected: candidate, candidate: initialVersion });
 		throw new Error('Cloudflare release not verified.');

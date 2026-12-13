@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AwsClient } from 'aws4fetch';
+import { validCloudReceipt, verificationRequest } from '../publisher/cloud-verification.mjs';
 import { adoptReleaseBaseline, deployCodeRelease, PROOF_PATH, VERSION_ID, WORKER } from '../publisher/github-release.mjs';
 import { PRIMARY_ORIGIN } from '../src/lib/search-and-sharing.mjs';
 
@@ -95,9 +96,9 @@ async function active() {
 	return current.versions[0].version_id;
 }
 
-function baselineUrl(version) {
-	if (!VERSION_ID.test(version)) throw new Error('Invalid Cloudflare version.');
-	return `https://${account}.r2.cloudflarestorage.com/${bucket}/diary/releases/${version}.json`;
+function baselineUrl(version, namespace = 'releases') {
+	if (!VERSION_ID.test(version) || !['releases', 'verified'].includes(namespace)) throw new Error('Invalid Cloudflare version.');
+	return `https://${account}.r2.cloudflarestorage.com/${bucket}/diary/${namespace}/${version}.json`;
 }
 
 function textFromHtml(html) {
@@ -121,6 +122,47 @@ async function verifyLegacyEmpty(identity) {
 		identity.about.split(/\n\s*\n/).every((paragraph) => renderedAbout.includes(paragraph.replace(/\s+/gu, ' ').trim()));
 }
 
+async function github(route, body) {
+	const response = await bounded(`https://api.github.com/repos/${githubRepo}/${route}`, {
+		headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${env.DIARY_VERIFY_GITHUB_TOKEN}`,
+			'User-Agent': 'gita-diary-release', 'Content-Type': 'application/json' },
+		...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+	});
+	if (!response.ok) throw new Error('GitHub verification transport failed.');
+	return response.json();
+}
+
+async function mergedPrForCommit() {
+	if (!env.DIARY_VERIFY_GITHUB_TOKEN) throw new Error('Cloud verifier credentials missing.');
+	const prs = await github(`commits/${commit}/pulls`);
+	const candidates = prs.filter((p) => p.merged_at && p.base?.ref === 'main' &&
+		p.base.repo?.full_name === githubRepo && p.merge_commit_sha === commit && Number.isSafeInteger(p.number));
+	if (candidates.length !== 1) throw new Error('Cloud verification requires an exact merged PR.');
+	return candidates[0].number;
+}
+
+async function waitForCloudReceipt({ pr, version, proof, r2 }) {
+	const { request, receipt } = verificationRequest({ commit, version, proof, runId: env.GITHUB_RUN_ID });
+	const { id, created_at } = await github(`issues/${pr}/comments`, { body: request });
+	if (!Number.isSafeInteger(id) || !Number.isFinite(Date.parse(created_at))) return false;
+	const stop = Date.now() + 420_000;
+	while (Date.now() < stop) {
+		const comments = await github(`issues/${pr}/comments?per_page=100&since=${encodeURIComponent(created_at)}`);
+		const verdict = validCloudReceipt(comments, receipt, id, Date.parse(created_at));
+		if (verdict === false) return false;
+		if (verdict === true) {
+			if (await active() !== version) return false;
+			const stored = await r2.fetch(baselineUrl(version, 'verified'), {
+				method: 'PUT', headers: { 'If-None-Match': '*', 'Content-Type': 'application/json' },
+				body: JSON.stringify({ version, proof }), redirect: 'error', signal: AbortSignal.timeout(15_000),
+			});
+			return stored.ok;
+		}
+		await new Promise((resolve) => setTimeout(resolve, 8000));
+	}
+	return false;
+}
+
 async function main() {
 	requireCloudflareConfig();
 	if (checkOnly) return checkPermissions();
@@ -128,6 +170,8 @@ async function main() {
 	await checkPreviewSettings();
 	stagingStep = 'R2 configuration';
 	requireStoreConfig();
+	const pr = stageOnly ? undefined : await mergedPrForCommit();
+	let promotedHere;
 	const r2 = new AwsClient({ accessKeyId: env.DIARY_R2_ACCESS_KEY, secretAccessKey: env.DIARY_R2_SECRET_KEY, service: 's3', region: 'auto' });
 	const scratch = await mkdtemp(path.join(tmpdir(), 'diary-code-'));
 	const out = `.local/builds/release-code-${randomUUID()}`;
@@ -184,28 +228,28 @@ async function main() {
 				if (stageOnly) throw new Error('Staging never promotes a version.');
 				await checkPreviewSettings();
 				if (await active() !== expected) throw new Error('Live deployment changed before promotion.');
+				promotedHere = candidate;
 				await cloud(`scripts/${WORKER}/deployments`, { strategy: 'percentage', versions: [{ version_id: candidate, percentage: 100 }] });
 			},
 			verify: async ({ version, proof, required }) => {
-				for (let retry = 0; retry < 4; retry++) {
-					try {
-						if (await active() === version) {
-							const screen = await bounded(PRIMARY_ORIGIN + '/');
-							const response = required ? await bounded(`${PRIMARY_ORIGIN}${PROOF_PATH}?version=${version}`, { cache: 'no-store' }) : null;
-							if (screen.ok && (!required || (response.ok && (await response.json()).proof === proof))) {
-								await checkPreviewSettings();
-								return true;
-							}
-						}
-					} catch { /* Provider errors never enter public runner logs. */ }
-					await new Promise((resolve) => setTimeout(resolve, 3000));
-				}
-				return false;
+				if (await active() !== version) return false;
+				if (promotedHere === version) return required && waitForCloudReceipt({ pr, version, proof, r2 });
+				if (!required) return true;
+				const confirmed = await r2.fetch(baselineUrl(version, 'verified'), {
+					redirect: 'error', signal: AbortSignal.timeout(15_000),
+				});
+				if (!confirmed.ok) return false;
+				const receipt = await confirmed.json();
+				return receipt.version === version && receipt.proof === proof;
 			},
 		};
 		if (stageOnly && env.DIARY_BOOTSTRAP_MANIFEST) {
 			stagingStep = 'active release and manifest match';
-			await adoptReleaseBaseline({ ...adapters, manifest: JSON.parse(env.DIARY_BOOTSTRAP_MANIFEST), verifyLegacyEmpty });
+			await adoptReleaseBaseline({
+				...adapters,
+				manifest: JSON.parse(env.DIARY_BOOTSTRAP_MANIFEST),
+				verifyLegacyEmpty: env.DIARY_BOOTSTRAP_EMPTY_CLOUD_CHECKED === 'true' ? async () => true : verifyLegacyEmpty,
+			});
 			console.log('Private release baseline verified and recorded.');
 		}
 		const result = await deployCodeRelease(adapters);

@@ -49,7 +49,10 @@ jobs:
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
       vars.DIARY_CODE_DEPLOY_ENABLED == 'true' && inputs.cloudflare_check != true && inputs.r2_check != true && inputs.adopt_and_stage != true
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
     concurrency:
       group: diary-production-release
       cancel-in-progress: false
@@ -64,6 +67,7 @@ jobs:
       - run: npm ci
       - run: node scripts/deploy-diary-code.mjs
         env:
+          DIARY_VERIFY_GITHUB_TOKEN: ${{ github.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.DIARY_CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.DIARY_CLOUDFLARE_TOKEN || secrets.CLOUDFLARE_TOKEN }}
           DIARY_R2_BUCKET: ${{ vars.DIARY_R2_BUCKET || vars.R2_BUCKET || secrets.R2_BUCKET }}
@@ -96,6 +100,7 @@ jobs:
           DIARY_R2_ACCESS_KEY: ${{ secrets.DIARY_R2_ACCESS_KEY || secrets.R2_ACCESS_KEY }}
           DIARY_R2_SECRET_KEY: ${{ secrets.DIARY_R2_SECRET_KEY || secrets.R2_SECRET_KEY }}
           DIARY_BOOTSTRAP_MANIFEST: ${{ secrets.DIARY_BOOTSTRAP_MANIFEST }}
+          DIARY_BOOTSTRAP_EMPTY_CLOUD_CHECKED: ${{ secrets.DIARY_BOOTSTRAP_EMPTY_CLOUD_CHECKED }}
   check-cloudflare:
     needs: verify
     if: >-
