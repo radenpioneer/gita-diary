@@ -1,0 +1,25 @@
+name: Diary publishing sandbox
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  check-notion:
+    if: github.repository == 'radenpioneer/gita-diary' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    environment: diary-publishing-sandbox
+    concurrency:
+      group: diary-publishing-sandbox-notion
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: node scripts/check-publishing-sandbox.mjs
+        env:
+          NOTION_PUBLISHING_SANDBOX_SOURCE: ${{ secrets.NOTION_PUBLISHING_SANDBOX_SOURCE }}
+          NOTION_PUBLISHING_SANDBOX_TOKEN: ${{ secrets.NOTION_PUBLISHING_SANDBOX_TOKEN }}
+          NOTION_SANDBOX_EXCLUSIONS: ${{ secrets.NOTION_SANDBOX_EXCLUSIONS }}
