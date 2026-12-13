@@ -16,26 +16,40 @@ export function previousWibDay(now) {
   return new Date(now.getTime() + WIB_OFFSET - DAY_MS).toISOString().slice(0, 10);
 }
 
+function summarize(groups) {
+  let total = 0;
+  const country = new Map();
+  for (const { count, dimensions } of groups) {
+    total += count;
+    if (!Number.isSafeInteger(total)) return null;
+    const code = dimensions.clientCountryName;
+    if (/^[A-Z]{2}$/.test(code)) country.set(code, (country.get(code) ?? 0) + count);
+  }
+  const origin = [...country.entries()].sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+    .slice(0, 20).map(([code, n]) => `${code}: ${n}`).join(', ');
+  return { total, origin };
+}
+
+export function manualWindow(now) {
+  const block = 7_200_000;
+  const until = Math.floor((now.getTime() + WIB_OFFSET - 300_000) / block) * block - WIB_OFFSET;
+  const start = new Date(until - block), end = new Date(until);
+  const label = d => new Date(d.getTime() + WIB_OFFSET).toISOString().slice(0,16).replace('T',' ');
+  return { start, end, title: `Uji manual · ${label(start)} sampai ${label(end)} WIB` };
+}
+
 export async function collectReport(day, readWindow) {
   if (!DAY.test(day)) throw new Error('invalid-report-date');
   const from = Date.parse(day + 'T00:00:00Z') - WIB_OFFSET;
-  let total = 0;
-  const country = new Map();
+  const all = [];
   // Twelve bounded, nonoverlapping windows avoid oversized plan-specific queries.
   for (let i = 0; i < 12; ++i) {
     const start = new Date(from + i * 7_200_000), end = new Date(from + (i + 1) * 7_200_000);
     const result = await readWindow({ start, end });
     if (!Array.isArray(result?.groups)) return null;
-    for (const { count, dimensions } of result.groups) {
-      total += count;
-      if (!Number.isSafeInteger(total)) return null;
-      const code = dimensions.clientCountryName;
-      if (/^[A-Z]{2}$/.test(code)) country.set(code, (country.get(code) ?? 0) + count);
-    }
+    all.push(...result.groups);
   }
-  const origin = [...country.entries()].sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
-    .slice(0, 20).map(([code, n]) => `${code}: ${n}`).join(', ');
-  return { total, origin };
+  return summarize(all);
 }
 
 export function createNotionReports({ source, token, request = fetch }) {
@@ -65,16 +79,20 @@ export function createNotionReports({ source, token, request = fetch }) {
       throw new Error('unexpected-notion-destination');
     }
   }
-  async function lookup(day) {
+  async function lookup(day, smokeTitle) {
     const view = await send('/data_sources/' + source + '/query', 'POST',
-      { page_size: 2, filter: { property: 'Hari WIB', date: { equals: day } } });
+      { page_size: 2, filter: smokeTitle ? { property: 'Laporan', title: { equals: smokeTitle } }
+        : { property: 'Hari WIB', date: { equals: day } } });
     if (view.has_more !== false || !Array.isArray(view.results) || view.results.length > 1 || !view.results.every(isOwnRow)) {
       throw new Error('ambiguous-notion-destination');
     }
-    return view.results[0];
+    const row = view.results[0];
+    if (smokeTitle && row && row.properties?.['Hari WIB']?.date !== null) throw new Error('ambiguous-notion-destination');
+    return row;
   }
-  async function write(day, report) {
-    const existing = await lookup(day);
+  async function write(day, report, { smokeTitle } = {}) {
+    if (smokeTitle && (!/^Uji manual · [0-9 :-]+ sampai [0-9 :-]+ WIB$/.test(smokeTitle) || !report)) throw new Error('invalid-smoke');
+    const existing = await lookup(day, smokeTitle);
     // Keep a verified tally if the subsequent source read is unavailable.
     if (!report && existing?.properties?.['Status sumber']?.select?.name === 'Terverifikasi') return 'unchanged';
     const properties = {
@@ -88,15 +106,19 @@ export function createNotionReports({ source, token, request = fetch }) {
     } else {
       page = await send('/pages', 'POST', {
         parent: { type: 'data_source_id', data_source_id: source },
-        properties: { ...properties, Laporan: { title: rich(day) }, 'Hari WIB': { date: { start: day } } },
+        properties: { ...properties, Laporan: { title: rich(smokeTitle ?? day) },
+          ...(!smokeTitle ? { 'Hari WIB': { date: { start: day } } } : {}) },
       });
     }
-    if (!isOwnRow(page) || page.properties?.['Hari WIB']?.date?.start !== day ||
+    const dateMatches = smokeTitle ? page.properties?.['Hari WIB']?.date === null &&
+      page.properties?.Laporan?.title?.map(t => t.plain_text ?? t.text?.content ?? '').join('') === smokeTitle
+      : page.properties?.['Hari WIB']?.date?.start === day;
+    if (!isOwnRow(page) || !dateMatches ||
       page.properties?.['Status sumber']?.select?.name !== properties['Status sumber'].select.name ||
       page.properties?.['Estimasi akses halaman']?.number !== properties['Estimasi akses halaman'].number) {
       throw new Error('notion-write-unverified');
     }
-    return report ? 'report-saved' : 'source-unavailable-recorded';
+    return smokeTitle ? 'manual-test-row-verified' : report ? 'report-saved' : 'source-unavailable-recorded';
   }
   return { check, lookup, write };
 }
@@ -109,7 +131,15 @@ async function main() {
   const cloudflare = { zone: env.DIARY_PROBE_ZONE_ID, token: env.DIARY_PROBE_TOKEN };
   await notion.check();
   if (!/^[a-f0-9]{32}$/i.test(cloudflare.zone ?? '') || !cloudflare.token || /\s/.test(cloudflare.token)) throw new Error('missing-analytics-config');
-  const day = previousWibDay(new Date());
+  const now = new Date();
+  const day = previousWibDay(now);
+  if (env.DIARY_REPORT_SMOKE_TEST === 'true') {
+    if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch') throw new Error('invalid-smoke');
+    const { title, start, end } = manualWindow(now);
+    const read = await readBlogAggregate({ ...cloudflare, start, end });
+    if (!Array.isArray(read?.groups)) return ['manual-source-unavailable', true];
+    return [await notion.write(day, summarize(read.groups), { smokeTitle: title }), false];
+  }
   if (env.DIARY_REPORT_VERIFY_ONLY === 'true') {
     await notion.lookup(day);
     const result = await probeAnalytics(cloudflare);
