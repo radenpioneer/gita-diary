@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 const NOTION_API = 'https://api.notion.com/v1';
 const NOTION_VERSION = '2026-03-11';
 const REQUEST_DEADLINE_MS = 10_000;
@@ -59,7 +61,7 @@ async function readAll(path, token, fetchImpl, requestOptions = {}, timeoutMs = 
 		const separator = path.includes('?') ? '&' : '?';
 		const paginatedPath = isPost ? path : `${path}${separator}page_size=100${cursor ? `&start_cursor=${encodeURIComponent(cursor)}` : ''}`;
 		const page = await notionRequest(paginatedPath, token, fetchImpl, isPost
-			? { ...requestOptions, body: JSON.stringify({ page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) }) }
+			? { ...requestOptions, body: JSON.stringify({ ...(requestOptions.query ?? {}), page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) }) }
 			: requestOptions, timeoutMs);
 		if (!Array.isArray(page.results) || typeof page.has_more !== 'boolean') throw new Error('Notion archive response is incomplete.');
 		results.push(...page.results);
@@ -139,4 +141,50 @@ export async function readNotionArchive({ dataSourceId, token, fetchImpl = fetch
 	}
 	const entries = [...entriesById.values()];
 	return entries.sort((left, right) => Date.parse(right.publishedAt) - Date.parse(left.publishedAt));
+}
+
+const notionId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+export function notionReadyVersion({ pageId, title, content, revisionOf }) {
+	return 'sha256:' + createHash('sha256').update(JSON.stringify([
+		'gita-diary-ready-v1', pageId.toLowerCase(), title ?? null, content, revisionOf?.toLowerCase() ?? null,
+	])).digest('hex');
+}
+
+/** Read only the exact production submissions source, without trusting a dispatch payload. */
+export async function inspectNotionReady({ dataSourceId, token, fetchImpl = fetch, requestTimeoutMs = REQUEST_DEADLINE_MS }) {
+	if (!notionId.test(dataSourceId) || !token) throw new Error('Ready audit requires a scoped Notion source.');
+	const pages = await readAll(`/data_sources/${dataSourceId}/query`, token, fetchImpl, {
+		method: 'POST',
+		query: { filter: { or: ['Ready', 'Publishing'].map((equals) => ({ property: 'Status', select: { equals } })) } },
+	}, requestTimeoutMs);
+	const candidates = [];
+	const seen = new Set();
+	for (const page of pages) {
+		if (!page || page.archived || page.in_trash) continue;
+		const status = statusOf(page);
+		if (!['Ready', 'Publishing'].includes(status)) continue;
+		if (!notionId.test(page.id) || page.parent?.type !== 'data_source_id' ||
+			page.parent.data_source_id?.toLowerCase() !== dataSourceId.toLowerCase() || seen.has(page.id.toLowerCase())) {
+			throw new Error('Notion returned an invalid, duplicate or cross-source candidate.');
+		}
+		seen.add(page.id.toLowerCase());
+		const badge = page.properties?.['Ready Version'];
+		const revision = page.properties?.['Revision Of'];
+		if (!Array.isArray(badge?.rich_text) || badge.rich_text.some((part) => typeof part?.plain_text !== 'string') ||
+			!Array.isArray(revision?.relation) || revision.has_more || revision.relation.length > 1 ||
+			revision.relation.some(({ id }) => !notionId.test(id))) {
+			throw new Error('Notion publication metadata is incomplete.');
+		}
+		const version = badge.rich_text.map(({ plain_text }) => plain_text).join('');
+		// A bare Ready status and stale publication authorizations never authorize a live write.
+		if (!/^sha256:[a-f0-9]{64}$/.test(version)) {
+			candidates.push({ pageId: page.id, state: 'unbound' });
+			continue;
+		}
+		const content = await pageBody(page.id, token, fetchImpl, requestTimeoutMs);
+		const digest = notionReadyVersion({ pageId: page.id, title: titleOf(page), content, revisionOf: revision.relation[0]?.id });
+		candidates.push({ pageId: page.id, state: digest === version ? 'authorized' : 'changed' });
+	}
+	return candidates;
 }

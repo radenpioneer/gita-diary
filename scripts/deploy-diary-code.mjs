@@ -1,0 +1,150 @@
+import { spawn } from 'node:child_process';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { AwsClient } from 'aws4fetch';
+import { deployCodeRelease, HOSTNAME, PROOF_PATH, VERSION_ID, WORKER } from '../publisher/github-release.mjs';
+import { PRIMARY_ORIGIN } from '../src/lib/search-and-sharing.mjs';
+
+const env = process.env;
+const account = env.CLOUDFLARE_ACCOUNT_ID;
+const token = env.CLOUDFLARE_API_TOKEN;
+const bucket = env.DIARY_R2_BUCKET;
+const commit = env.GITHUB_SHA;
+const githubRepo = 'radenpioneer/gita-diary';
+const root = process.cwd();
+const childEnv = Object.fromEntries(['HOME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'CI'].filter((key) => env[key]).map((key) => [key, env[key]]));
+
+function requireConfig() {
+	if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_REPOSITORY !== githubRepo || env.GITHUB_REF !== 'refs/heads/main' ||
+		!['push', 'workflow_dispatch', 'schedule'].includes(env.GITHUB_EVENT_NAME) || !/^[a-f0-9]{32}$/i.test(account ?? '') ||
+		!token || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket ?? '') ||
+		!env.DIARY_R2_ACCESS_KEY || !env.DIARY_R2_SECRET_KEY) throw new Error('Release config is unavailable.');
+}
+
+function bounded(url, options = {}) {
+	return fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(15_000) });
+}
+
+async function cloud(route, body) {
+	const response = await bounded(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/${route}`, {
+		headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+		...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+	});
+	if (!response.ok) throw new Error('Cloudflare request failed.');
+	const result = await response.json();
+	if (result.success !== true) throw new Error('Cloudflare rejected the request.');
+	return result.result;
+}
+
+async function run(command, args, cwd, extraEnv) {
+	await new Promise((resolve, reject) => {
+		const child = spawn(command, args, { cwd, env: { ...childEnv, ...extraEnv }, stdio: 'ignore', signal: AbortSignal.timeout(300_000) });
+		child.on('error', reject);
+		child.on('exit', (code) => code === 0 ? resolve() : reject(new Error('Release subprocess did not complete.')));
+	});
+}
+
+async function checkRouting() {
+	const domains = await cloud(`domains?hostname=${encodeURIComponent(HOSTNAME)}`);
+	const exact = domains?.filter((domain) => domain.hostname === HOSTNAME && domain.service === WORKER);
+	if (exact?.length !== 1) throw new Error('Production hostname is not assigned to the intended Worker.');
+	const subdomain = await cloud(`scripts/${WORKER}/subdomain`);
+	if (subdomain?.enabled !== false || subdomain?.previews_enabled !== false) throw new Error('Preview paths must remain disabled.');
+}
+
+async function active() {
+	const result = await cloud(`scripts/${WORKER}/deployments`);
+	if (!Array.isArray(result?.deployments)) throw new Error('Missing live deployment evidence.');
+	const current = [...result.deployments].sort((first, next) => Date.parse(next.created_on) - Date.parse(first.created_on))[0];
+	if (current?.versions?.length !== 1 || current.versions[0].percentage !== 100 ||
+		!VERSION_ID.test(current.versions[0].version_id)) throw new Error('Expected one active version at 100%.');
+	return current.versions[0].version_id;
+}
+
+function baselineUrl(version) {
+	if (!VERSION_ID.test(version)) throw new Error('Invalid Cloudflare version.');
+	return `https://${account}.r2.cloudflarestorage.com/${bucket}/diary/releases/${version}.json`;
+}
+
+async function main() {
+	requireConfig();
+	await checkRouting();
+	const r2 = new AwsClient({ accessKeyId: env.DIARY_R2_ACCESS_KEY, secretAccessKey: env.DIARY_R2_SECRET_KEY, service: 's3', region: 'auto' });
+	const scratch = await mkdtemp(path.join(tmpdir(), 'diary-code-'));
+	const out = `.local/builds/release-code-${randomUUID()}`;
+	try {
+		const result = await deployCodeRelease({
+			commit, active,
+			isLatestMain: async (sha) => {
+				const response = await bounded(`https://api.github.com/repos/${githubRepo}/git/ref/heads/main`, {
+					headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'gita-diary-release' },
+				});
+				if (!response.ok) throw new Error('Could not confirm the tip of main.');
+				return (await response.json()).object?.sha === sha;
+			},
+			readBaseline: async (version) => {
+				const response = await r2.fetch(baselineUrl(version), { redirect: 'error', signal: AbortSignal.timeout(15_000) });
+				return response.ok ? response.json() : null;
+			},
+			build: async ({ baseline, proof }) => {
+				const snapshot = path.join(scratch, 'approved.json');
+				await writeFile(snapshot, JSON.stringify(baseline.entries), { mode: 0o600 });
+				await run('npm', ['run', 'build:public'], root, { GITA_DIARY_APPROVED_SNAPSHOT: snapshot,
+					GITA_DIARY_BUILD_DIR: out, GITA_DIARY_APPROVED_SITE_IDENTITY_JSON: JSON.stringify(baseline.identity) });
+				await mkdir(path.join(scratch, 'public'));
+				await cp(out, path.join(scratch, 'public'), { recursive: true });
+				await writeFile(path.join(scratch, 'public', PROOF_PATH.slice(1)), JSON.stringify({ proof }));
+				await writeFile(path.join(scratch, 'public', '_headers'), '/release-proof.json\n  Cache-Control: no-store\n', { flag: 'wx' });
+				await writeFile(path.join(scratch, 'package.json'), JSON.stringify({ name: WORKER, private: true }));
+				return scratch;
+			},
+			upload: async ({ artifact, proof }) => {
+				const message = `diary-code:${proof}:${env.GITHUB_RUN_ID}:${env.GITHUB_RUN_ATTEMPT}`;
+				await run(path.join(root, 'node_modules', '.bin', 'cf'), ['workers', 'versions', 'create', './public', '--message', message], artifact,
+					{ CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token });
+				const listing = await cloud(`scripts/${WORKER}/versions`);
+				const matches = listing?.items?.filter((version) => version.annotations?.['workers/message'] === message);
+				if (matches?.length !== 1) throw new Error('Could not identify the staged release.');
+				return matches[0].id;
+			},
+			record: async (next) => {
+				const response = await r2.fetch(baselineUrl(next.version), {
+					method: 'PUT', headers: { 'If-None-Match': '*', 'Content-Type': 'application/json' },
+					body: JSON.stringify(next), redirect: 'error', signal: AbortSignal.timeout(15_000),
+				});
+				if (!response.ok) throw new Error('Immutable manifest write failed.');
+			},
+			promote: async ({ expected, candidate }) => {
+				await checkRouting();
+				if (await active() !== expected) throw new Error('Live deployment changed before promotion.');
+				await cloud(`scripts/${WORKER}/deployments`, { strategy: 'percentage', versions: [{ version_id: candidate, percentage: 100 }] });
+			},
+			verify: async ({ version, proof, required }) => {
+				for (let retry = 0; retry < 4; retry++) {
+					try {
+						if (await active() === version) {
+							const screen = await bounded(PRIMARY_ORIGIN + '/');
+							const response = required ? await bounded(`${PRIMARY_ORIGIN}${PROOF_PATH}?version=${version}`, { cache: 'no-store' }) : null;
+							if (screen.ok && (!required || (response.ok && (await response.json()).proof === proof))) {
+								await checkRouting();
+								return true;
+							}
+						}
+					} catch { /* Provider errors never enter public runner logs. */ }
+					await new Promise((resolve) => setTimeout(resolve, 3000));
+				}
+				return false;
+			},
+		});
+		console.log(`Diary code release: ${result}.`);
+	} finally {
+		await Promise.all([scratch, out, out + '-cache'].map((directory) => rm(directory, { recursive: true, force: true })));
+	}
+}
+
+main().catch(() => {
+	console.error('Diary code release stopped: configuration, baseline, build, or live verification failed. Check providers from the private console.');
+	process.exitCode = 1;
+});

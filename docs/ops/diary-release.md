@@ -1,0 +1,27 @@
+# Catatan Gita release workflow
+
+The public repository never stores diary content, production snapshots, credentials, or private build artifacts. GitHub Actions uses a read-only repository token. Provider credentials are scoped to the production job, never to the pull-request test job.
+
+## Code release
+
+A push to `main` (or the manual workflow command on `main`) runs offline verification. The hourly schedule can catch a missed or superseded run. Production release is off unless the repository variable `DIARY_CODE_DEPLOY_ENABLED` is exactly `true`. Do not enable it before a private staging test and baseline verification.
+
+Set the GitHub environment `diary-production` to allow only deployments from `main`. Use dedicated credentials, not a personal login or interactive CLI token:
+- Variables: `DIARY_CLOUDFLARE_ACCOUNT_ID` and `DIARY_R2_BUCKET`.
+- Secrets: `DIARY_CLOUDFLARE_TOKEN` (Workers deployment and readback in the intended account); `DIARY_R2_ACCESS_KEY` and `DIARY_R2_SECRET_KEY` (only the private release-state bucket).
+- Keep all forms of public access off on the R2 bucket. Do not upload the bucket to the Worker or deploy it as assets.
+- Bootstrap exactly one manifest at `diary/releases/<active Cloudflare version UUID>.json` after verifying the current hostname, active release, Notion-approved identity, and complete published archive. Its fields are `worker`, `origin`, `version`, `commit`, `identity`, and `entries`. Omit `proof` only for adopting a release from before this workflow. Never assume an empty archive if the live release is unknown.
+
+The code-only job rebuilds that exact approved archive and approved identity, without talking to Notion. It stages an immutable Workers version, writes its private manifest using a create-only condition, rechecks the active version and tip of `main`, and promotes only the staged version. A live proof ties the deployed version to the build, without article text or identifiers. If verification fails, it restores the previous release only if its own candidate is still active. Do not run a manual deploy in parallel with a production workflow: provider APIs have no compare-and-promote precondition, so operators must use the same release channel. If adopting a manual release later, register its new baseline first.
+
+## Notion readiness (not publication)
+
+The same workflow accepts a `diary-notion-ready` repository dispatch from a future verified relay and an hourly reconciliation run. It trusts no data in the dispatch. Its read-only readiness job queries exactly one production Submissions data source, requires a digest in Ready Version bound to the native title, complete body and revision target, and skips Draft or cross-source data. It logs no title, body, IDs, or readiness counts. A failed check does not mutate anything.
+
+Enable this job separately with `DIARY_NOTION_PREFLIGHT_ENABLED=true`, a dedicated read-only `DIARY_NOTION_READ_TOKEN`, and `DIARY_NOTION_SUBMISSIONS_SOURCE`. Never connect the pilot or private notes to the production integration.
+
+**Remaining launch gates:** provision and validate production credentials, adopt the active baseline, pass private staging with the actual Cloudflare adapter, and test a verified Notion relay. Before allowing automated content writes, integrate ticket 10's guarded publish/confirm path with immutable release manifests and ticket 11 recovery; verify the publication clock, revisions, withdrawals, privacy feedback and live URL confirmation end to end. Do not change Draft or enable either production flag just to test workflow dispatch.
+
+## Validation
+
+Run `node --test scripts/test-*.mjs`, `npm run test:discoverability` and `npm run test:withdrawal-build`. Tests use synthetic content. Test production jobs in a staging repository/Worker before enabling them on the blog.
