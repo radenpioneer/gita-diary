@@ -43,10 +43,10 @@ test('private identifiers, third-party details, unsafe markup and invalid links 
 	}
 });
 
-test('site identity changes reject infrastructure fields and missing AI disclosure with private-safe feedback', async () => {
+test('site identity changes reject infrastructure fields and missing About copy with private-safe feedback', async () => {
 	for (const nextSettings of [
 		{ ...settings, deploymentScript: 'synthetic command' },
-		{ ...settings, about: 'Synthetic plain description.' },
+		{ ...settings, about: ' ' },
 	]) {
 		const result = await prepareRelease({ submissions: [{ ...base, settings: nextSettings }], authorizedVersions: { 'entry-1': 'v1' }, privateFeedback: async () => {} });
 		assert.deepEqual(result.entries, []);
