@@ -1,0 +1,21 @@
+name: Diary private analytics access check
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.repository == 'radenpioneer/gita-diary' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: diary-production
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: node scripts/probe-private-analytics.mjs
+        env:
+          DIARY_PROBE_ZONE_ID: ${{ vars.ANALYTICS_ZONE_ID || secrets.ANALYTICS_ZONE_ID || vars.DIARY_ANALYTICS_ZONE_ID || secrets.DIARY_ANALYTICS_ZONE_ID }}
+          DIARY_PROBE_TOKEN: ${{ secrets.ANALYTICS_TOKEN || secrets.DIARY_ANALYTICS_TOKEN }}
