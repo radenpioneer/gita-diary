@@ -8,6 +8,7 @@ export default defineConfig({
 	vite: {
 		define: {
 			'process.env.GITA_DIARY_FIXTURE_JSON': JSON.stringify('[]'),
+			'process.env.GITA_DIARY_BUILD_MODE': JSON.stringify('placeholder'),
 		},
 	},
 });
