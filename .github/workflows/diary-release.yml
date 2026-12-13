@@ -101,6 +101,7 @@ jobs:
           DIARY_R2_SECRET_KEY: ${{ secrets.DIARY_R2_SECRET_KEY || secrets.R2_SECRET_KEY }}
           DIARY_BOOTSTRAP_MANIFEST: ${{ secrets.DIARY_BOOTSTRAP_MANIFEST }}
           DIARY_BOOTSTRAP_EMPTY_CLOUD_CHECKED: ${{ secrets.DIARY_BOOTSTRAP_EMPTY_CLOUD_CHECKED }}
+          DIARY_BOOTSTRAP_CLOUD_RECEIPT: ${{ secrets.DIARY_BOOTSTRAP_CLOUD_RECEIPT }}
   check-cloudflare:
     needs: verify
     if: >-

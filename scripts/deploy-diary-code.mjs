@@ -245,10 +245,23 @@ async function main() {
 		};
 		if (stageOnly && env.DIARY_BOOTSTRAP_MANIFEST) {
 			stagingStep = 'active release and manifest match';
+			const cloudEvidence = env.DIARY_BOOTSTRAP_CLOUD_RECEIPT
+				? JSON.parse(env.DIARY_BOOTSTRAP_CLOUD_RECEIPT) : undefined;
 			await adoptReleaseBaseline({
 				...adapters,
 				manifest: JSON.parse(env.DIARY_BOOTSTRAP_MANIFEST),
 				verifyLegacyEmpty: env.DIARY_BOOTSTRAP_EMPTY_CLOUD_CHECKED === 'true' ? async () => true : verifyLegacyEmpty,
+				cloudEvidence,
+				recordProof: async ({ version, proof }) => {
+					const objectUrl = baselineUrl(version, 'verified');
+					const evidence = await r2.fetch(objectUrl, {
+						method: 'PUT', headers: { 'If-None-Match': '*', 'Content-Type': 'application/json' },
+						body: JSON.stringify({ version, proof }), redirect: 'error', signal: AbortSignal.timeout(15_000),
+					});
+					if (evidence.ok) return true;
+					if (![409, 412].includes(evidence.status)) return false;
+					return adapters.verify({ version, proof, required: true });
+				},
 			});
 			console.log('Private release baseline verified and recorded.');
 		}

@@ -70,20 +70,29 @@ export async function deployCodeRelease({ commit, active, readBaseline, build, u
 	return 'deployed';
 }
 
-export async function adoptReleaseBaseline({ manifest, active, readBaseline, record, verifyLegacyEmpty, verify }) {
+export async function adoptReleaseBaseline({ manifest, active, readBaseline, record, verifyLegacyEmpty, verify, cloudEvidence, recordProof }) {
 	const version = await active();
 	const baseline = parseBaseline(manifest, version);
 	if (baseline.proof) {
-		if (!await verify({ version, proof: baseline.proof, required: true })) throw new Error('Active release proof is different.');
+		if (cloudEvidence !== undefined) {
+			if (!cloudEvidence || Object.keys(cloudEvidence).length !== 2 ||
+				cloudEvidence.version !== version || cloudEvidence.proof !== baseline.proof ||
+				typeof recordProof !== 'function') throw new Error('Cloud receipt does not match the exact active manifest.');
+		} else if (!await verify({ version, proof: baseline.proof, required: true })) {
+			throw new Error('Active release proof is different.');
+		}
 	} else if (baseline.entries.length || !await verifyLegacyEmpty(baseline.identity)) {
 		throw new Error('Only a verified empty shell may be adopted without a public version proof.');
 	}
+	if (!baseline.proof && cloudEvidence !== undefined) throw new Error('Cloud receipt requires a public release proof.');
 	const existing = await readBaseline(version);
-	if (existing) {
-		if (hash(parseBaseline(existing, version)) !== hash(baseline)) throw new Error('Existing immutable baseline is different.');
-		return 'unchanged';
+	if (existing && hash(parseBaseline(existing, version)) !== hash(baseline)) {
+		throw new Error('Existing immutable baseline is different.');
 	}
 	if (await active() !== version) throw new Error('Deployment changed before baseline adoption.');
-	await record(baseline);
-	return 'adopted';
+	if (!existing) await record(baseline);
+	if (cloudEvidence && (await active() !== version || !await recordProof({ version, proof: baseline.proof }))) {
+		throw new Error('Could not record exact cloud verification for the active release.');
+	}
+	return existing ? 'unchanged' : 'adopted';
 }

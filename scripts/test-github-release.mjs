@@ -163,3 +163,38 @@ test('loss of the external verification channel rolls back the provisional versi
 	await assert.rejects(deployCodeRelease({ ...run.adapters, verify: async () => { throw new Error('Verification transport lost.'); } }), /not verified/);
 	assert.equal(run.live, previous);
 });
+
+test('manual adoption records only a cloud receipt matching the active version and archive', async () => {
+	const proof = hash({ commit: baseline.commit, entries: baseline.entries, identity: baseline.identity });
+	const manifest = { ...baseline, proof };
+	const calls = [];
+	const setup = {
+		manifest, active: async () => previous, readBaseline: async () => null,
+		record: async () => calls.push('manifest'),
+		verify: async () => false,
+		recordProof: async (evidence) => {
+			assert.deepEqual(evidence, { version: previous, proof });
+			calls.push('proof');
+			return true;
+		},
+	};
+	for (const cloudEvidence of [{ version: candidate, proof }, { version: previous, proof: '0'.repeat(64) }]) {
+		await assert.rejects(adoptReleaseBaseline({ ...setup, cloudEvidence }), /exact active manifest/);
+	}
+	assert.deepEqual(calls, []);
+	await assert.rejects(adoptReleaseBaseline(setup), /Active release proof is different/);
+	assert.equal(await adoptReleaseBaseline({ ...setup, cloudEvidence: { version: previous, proof } }), 'adopted');
+	assert.deepEqual(calls, ['manifest', 'proof']);
+});
+
+test('manual adoption never records a new cloud receipt after the live version changes', async () => {
+	const proof = hash({ commit: baseline.commit, entries: baseline.entries, identity: baseline.identity });
+	let calls = 0;
+	await assert.rejects(adoptReleaseBaseline({
+		manifest: { ...baseline, proof },
+		active: async () => ++calls < 3 ? previous : candidate,
+		readBaseline: async () => null, record: async () => {},
+		recordProof: async () => assert.fail('unexpected receipt write'),
+		cloudEvidence: { version: previous, proof },
+	}), /Could not record exact cloud verification/);
+});
