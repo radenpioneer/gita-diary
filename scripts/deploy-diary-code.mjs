@@ -60,14 +60,38 @@ async function run(command, args, cwd, extraEnv) {
 	});
 }
 
-async function checkRouting() {
+async function checkDomain() {
 	checkStep = 'custom domain read';
 	const domains = await cloud(`domains?hostname=${encodeURIComponent(HOSTNAME)}`);
 	const exact = domains?.filter((domain) => domain.hostname === HOSTNAME && domain.service === WORKER);
 	if (exact?.length !== 1) throw new Error('Production hostname is not assigned to the intended Worker.');
+}
+
+async function checkPreviewSettings() {
 	checkStep = 'preview settings read';
 	const subdomain = await cloud(`scripts/${WORKER}/subdomain`);
 	if (subdomain?.enabled !== false || subdomain?.previews_enabled !== false) throw new Error('Preview paths must remain disabled.');
+}
+
+async function checkRouting() {
+	await checkDomain();
+	await checkPreviewSettings();
+}
+
+async function checkPermissions() {
+	let allPass = true;
+	for (const check of [checkDomain, checkPreviewSettings, active]) {
+		checkStatus = undefined;
+		try {
+			await check();
+			console.log(`Cloudflare permission check: ${checkStep} passed.`);
+		} catch {
+			allPass = false;
+			const status = Number.isInteger(checkStatus) ? ` (HTTP ${checkStatus})` : ' (unexpected settings or response)';
+			console.error(`Cloudflare permission check: ${checkStep} failed${status}.`);
+		}
+	}
+	if (!allPass) process.exitCode = 1;
 }
 
 async function active() {
@@ -87,12 +111,8 @@ function baselineUrl(version) {
 
 async function main() {
 	requireCloudflareConfig();
+	if (checkOnly) return checkPermissions();
 	await checkRouting();
-	if (checkOnly) {
-		await active();
-		console.log('Read-only Cloudflare check passed: correct Worker, primary domain, disabled previews, and one active release.');
-		return;
-	}
 	requireStoreConfig();
 	const r2 = new AwsClient({ accessKeyId: env.DIARY_R2_ACCESS_KEY, secretAccessKey: env.DIARY_R2_SECRET_KEY, service: 's3', region: 'auto' });
 	const scratch = await mkdtemp(path.join(tmpdir(), 'diary-code-'));
