@@ -4,6 +4,9 @@ import * as entrypoint from '@astrojs/cloudflare/entrypoints/server' with { type
 export default defineConfig({
 	worker: {
 		name: "gita-diary",
+		domains: ["gita.radenpioneer.net"],
+		workersDev: false,
+		previewUrls: false,
 		compatibilityDate: "2026-12-08",
 		compatibilityFlags: ['global_fetch_strictly_public'],
 		entrypoint,
