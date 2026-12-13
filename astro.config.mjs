@@ -9,6 +9,7 @@ export default defineConfig({
 		define: {
 			'process.env.GITA_DIARY_FIXTURE_JSON': JSON.stringify('[]'),
 			'process.env.GITA_DIARY_BUILD_MODE': JSON.stringify('placeholder'),
+			'import.meta.env.GITA_DIARY_APPROVED_SITE_IDENTITY_JSON': JSON.stringify(process.env.GITA_DIARY_APPROVED_SITE_IDENTITY_JSON ?? ''),
 		},
 	},
 });

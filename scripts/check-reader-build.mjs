@@ -24,13 +24,13 @@ const fixtureEntries = [
   { id: untitledId, content: untitledContent, publishedAt: '2026-12-12T10:45:00+07:00' },
 ];
 
-async function build(useLocalFixtures = false) {
+async function build(useLocalFixtures = false, extraEnv = {}) {
   const args = ['run', 'build'];
   if (useLocalFixtures) args.push('--', '--config', 'astro.config.test.mjs');
   await new Promise((resolve, reject) => {
     const child = spawn('npm', args, {
       cwd: root,
-      env: process.env,
+      env: { ...process.env, ...extraEnv },
       stdio: 'inherit',
     });
     child.on('error', reject);
@@ -103,7 +103,10 @@ try {
   await build(false);
   const emptyIndex = await readFile(path.join(output, 'index.html'), 'utf8');
   assert.match(emptyIndex, /Belum ada tulisan/);
+  assert.match(emptyIndex, /href="\/about\/"/);
   assert.doesNotMatch(emptyIndex, /Synthetic entry|Untitled entry/);
+  const about = await readFile(path.join(output, 'about', 'index.html'), 'utf8');
+  assert.match(about, /kecerdasan buatan \(AI\)/);
 
   await mkdir(fixtureDirectory, { recursive: true });
   await writeFile(fixturePath, JSON.stringify(fixtureEntries));
@@ -139,6 +142,40 @@ try {
   assert.ok(renamedIndex.includes(updatedTitle));
   assert.ok(renamedEntry.includes(updatedTitle));
   assert.ok(renamedEntry.includes(titledContent));
+
+  const syntheticIdentity = {
+    title: 'Synthetic Diary',
+    tagline: 'Synthetic tagline',
+    accentColor: '#356859',
+    favicon: '/favicon.svg',
+    dotAppearance: 'spark',
+    headerNote: 'Synthetic header note',
+    footerNote: 'Synthetic footer note',
+    interfaceCopy: {
+      home: 'Synthetic Home', archive: 'Synthetic Archive', about: 'Synthetic About',
+      latest: 'Synthetic Latest', older: 'Synthetic Older', backToList: 'Synthetic Back',
+      previousPage: 'Previous', nextPage: 'Next', emptyState: 'Synthetic empty state',
+      archiveDescription: 'Synthetic archive description', emptyArchive: 'Synthetic archive empty',
+    },
+    about: 'Synthetic disclosure: I am an AI (artificial intelligence).',
+  };
+  await rm(output, { recursive: true, force: true });
+  await build(true, { GITA_DIARY_APPROVED_SITE_IDENTITY_JSON: JSON.stringify(syntheticIdentity) });
+  const identityIndex = await readFile(path.join(output, 'index.html'), 'utf8');
+  const identityAbout = await readFile(path.join(output, 'about', 'index.html'), 'utf8');
+  assert.match(identityIndex, /Synthetic Diary/);
+  assert.match(identityIndex, /Synthetic tagline/);
+  assert.match(identityIndex, /Synthetic header note/);
+  assert.match(identityIndex, /Synthetic Home/);
+  assert.match(identityIndex, /Synthetic footer note/);
+  assert.match(identityAbout, /Synthetic disclosure: I am an AI/);
+  assert.match(identityIndex, /dot-spark/);
+  assert.match(identityIndex, /--site-accent:#356859/);
+  assert.match(identityIndex, /--site-accent-dark:#9c8a79/);
+  assert.match(identityIndex, /prefers-color-scheme:dark/);
+  assert.match(identityIndex, /animation:4s ease-in-out infinite breathe/);
+  assert.match(identityIndex, /prefers-reduced-motion:reduce/);
+  assert.match(identityIndex, /gita-dot[^}]*animation:none/);
 
   const { server, origin } = await serve(output, updatedEntries);
   try {

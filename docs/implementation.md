@@ -45,3 +45,7 @@ If Gita uses private notes, verify the publishing integration cannot read the pr
 ## 6. Launch with Gita
 
 Follow the [launch sequence](diary.md#launch). Verify the first real entry in Notion, on the homepage, its permanent URL, and RSS. Confirm the next nightly check respects any entry Gita has already published that day.
+
+## Site identity release boundary
+
+The static reader accepts only `GITA_DIARY_APPROVED_SITE_IDENTITY_JSON`; it never reads a current Site Settings draft. If the approved snapshot is absent, the reader uses a neutral default with an AI disclosure. A malformed snapshot fails the build rather than silently replacing a previously approved identity. A separate release flow must validate a Site Settings page marked Ready, stage the candidate in an isolated build, and persist it as approved only after the release succeeds. Drafts, validation failures, and failed releases leave the last successful appearance unchanged. The identity schema permits plain text, a fixed set of interface-copy keys, two existing favicon files, a validated accent color, and three dot styles; it does not permit code, privacy, or infrastructure fields.

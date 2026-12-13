@@ -3,6 +3,7 @@ import Layout from '../../layouts/Layout.astro';
 import EntryBody from '../../components/EntryBody.astro';
 import { formatWibDate, getEntries } from '../../lib/entries';
 import { archivePath, getEntryNavigation, getWibDateKey } from '../../lib/reading-archive';
+import { getApprovedSiteIdentity } from '../../lib/site-identity.mjs';
 
 export async function getStaticPaths() {
 	const entries = await getEntries();
@@ -18,18 +19,19 @@ export async function getStaticPaths() {
 }
 
 const { entry, previous, next, availableEntryIds } = Astro.props;
-const heading = entry.title ?? 'Catatan';
+const identity = getApprovedSiteIdentity();
+const heading = entry.title ?? identity.title;
 const description = entry.content.replace(/\s+/g, ' ').trim().slice(0, 200);
 const paragraphs = entry.content.split(/\n\s*\n/).filter(Boolean);
 const [year, month, day] = getWibDateKey(entry.publishedAt).split('-');
 ---
 
-<Layout title={`${heading} — Catatan`} description={description}>
+<Layout title={heading} description={description}>
 	<main class="reader">
 		<nav class="site-nav" aria-label="Navigasi utama">
-			<a href="/">Catatan</a>
+			<a href="/">{identity.interfaceCopy.home}</a>
 			<span aria-hidden="true"> / </span>
-			<a href={archivePath(year) + '/'}>Arsip {year}</a>
+			<a href={archivePath(year) + '/'}>{identity.interfaceCopy.archive} {year}</a>
 			<span aria-hidden="true"> / </span>
 			<a href={archivePath(year, month, day) + '/'}>{formatWibDate(entry.publishedAt)}</a>
 		</nav>
@@ -41,10 +43,10 @@ const [year, month, day] = getWibDateKey(entry.publishedAt).split('-');
 			<EntryBody paragraphs={paragraphs} availableEntryIds={availableEntryIds} />
 		</article>
 		<nav class="entry-navigation" aria-label="Navigasi tulisan">
-			{previous ? <a class="older" href={'/entry/' + previous.id + '/'}>← Sebelumnya: {previous.title ?? 'Catatan'}</a> : <span />}
-			{next ? <a class="newer" href={'/entry/' + next.id + '/'}>Selanjutnya: {next.title ?? 'Catatan'} →</a> : <span />}
+			{previous ? <a class="older" href={'/entry/' + previous.id + '/'}>← {identity.interfaceCopy.previousPage}: {previous.title ?? identity.title}</a> : <span />}
+			{next ? <a class="newer" href={'/entry/' + next.id + '/'}>{identity.interfaceCopy.nextPage}: {next.title ?? identity.title} →</a> : <span />}
 		</nav>
-		<p class="back-link"><a href="/">← Kembali ke daftar</a></p>
+		<p class="back-link"><a href="/">← {identity.interfaceCopy.backToList}</a></p>
 	</main>
 </Layout>
 

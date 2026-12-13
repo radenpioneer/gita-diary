@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { prepareRelease } from '../publisher/release-validation.mjs';
+import { DEFAULT_SITE_IDENTITY } from '../src/lib/site-identity.mjs';
+
+const settings = { ...DEFAULT_SITE_IDENTITY, title: 'Synthetic Diary', about: 'I am a synthetic AI diary.' };
 
 const base = {
 	id: 'entry-1', status: 'Ready', version: 'v1',
 	title: 'Catatan kecil', content: 'Hari ini aku belajar pelan-pelan.',
 	url: 'https://diary.example/entry/entry-1', excerpt: 'Hari ini aku belajar.',
-	metadata: { publishedAt: '2026-12-13T10:00:00Z' }, settings: { title: 'Catatan Gita' },
+	metadata: { publishedAt: '2026-12-13T10:00:00Z' }, settings,
 };
 
 test('safe Ready content reaches release only when its version still matches authorization', async () => {
@@ -27,16 +30,28 @@ test('private identifiers, third-party details, unsafe markup and invalid links 
 		[{ ...base, content: '<script>alert(1)</script>' }, 'Periksa kembali naskah: format aktif atau markup tidak diizinkan.'],
 		[{ ...base, url: 'javascript:alert(1)' }, 'Periksa kembali naskah: tautan tidak valid atau tidak aman.'],
 		[{ ...base, settings: { title: '<img src=x onerror=alert(1)>' } }, 'Periksa kembali pengaturan: format aktif atau markup tidak diizinkan.'],
-		[{ ...base, settings: { title: 'Synthetic Companion Name' } }, 'Periksa kembali naskah: ada nama atau identitas pribadi yang perlu disamarkan.'],
+		[{ ...base, settings: { ...settings, title: 'Synthetic Companion Name' } }, 'Periksa kembali naskah: ada nama atau identitas pribadi yang perlu disamarkan.'],
 		[{ ...base, url: 'https://diary.example/Synthetic%20Companion%20Name' }, 'Periksa kembali naskah: ada nama atau identitas pribadi yang perlu disamarkan.'],
 		[{ ...base, metadata: { publishedAt: '2026-12-13T10:00:00Z', hidden: 'Synthetic Companion Name' } }, 'Pengiriman ditahan karena ada data yang belum didukung untuk publikasi.'],
-		[{ ...base, settings: { title: 'Catatan Gita', privateNote: 'Synthetic Companion Name' } }, 'Pengiriman ditahan karena ada data yang belum didukung untuk publikasi.'],
+		[{ ...base, settings: { ...settings, privateNote: 'Synthetic Companion Name' } }, 'Pengiriman ditahan karena ada data yang belum didukung untuk publikasi.'],
 	];
 	for (const [submission, message] of cases) {
 		const result = await prepareRelease({ submissions: [submission], authorizedVersions: { 'entry-1': 'v1' }, privateTerms: ['Synthetic Companion Name', 'Synthetic Third Person'], privateFeedback: async () => {} });
 		assert.deepEqual(result.entries, []);
 		assert.equal(result.feedback[0].feedback, message);
 		assert.doesNotMatch(JSON.stringify(result), /Synthetic|500|12\.000|script|javascript/i);
+	}
+});
+
+test('site identity changes reject infrastructure fields and missing AI disclosure with private-safe feedback', async () => {
+	for (const nextSettings of [
+		{ ...settings, deploymentScript: 'synthetic command' },
+		{ ...settings, about: 'Synthetic plain description.' },
+	]) {
+		const result = await prepareRelease({ submissions: [{ ...base, settings: nextSettings }], authorizedVersions: { 'entry-1': 'v1' }, privateFeedback: async () => {} });
+		assert.deepEqual(result.entries, []);
+		assert.equal(result.feedback.length, 1);
+		assert.doesNotMatch(JSON.stringify(result.feedback), /synthetic command|deploymentScript|plain description/);
 	}
 });
 
