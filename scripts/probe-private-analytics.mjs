@@ -12,10 +12,8 @@ const query = `query BlogHtml($zone: string!, $filter: filter) {
   } }
 }`;
 
-export async function probeAnalytics({ zone, token, now = new Date(), request = fetch }) {
+export async function readBlogAggregate({ zone, token, start, end, request = fetch }) {
   if (!/^[a-f0-9]{32}$/i.test(zone || '') || !token || /\s/.test(token)) return 'missing-config';
-  const end = new Date(now.getTime() - 5 * 60_000);
-  const start = new Date(end.getTime() - 2 * 60 * 60_000);
   try {
     const response = await request(URL, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000),
@@ -45,10 +43,17 @@ export async function probeAnalytics({ zone, token, now = new Date(), request = 
     if (!Array.isArray(groups) || groups.length >= 250 ||
       groups.some(x => !Number.isSafeInteger(x.count) || x.count < 0 ||
         !(x.dimensions?.clientCountryName === '' || x.dimensions?.clientCountryName === null || /^[A-Z]{2}$/.test(x.dimensions?.clientCountryName)))) return 'invalid-response';
-    return groups.length ? 'verified-aggregate' : 'verified-empty-window';
+    return { groups };
   } catch {
     return 'provider-unavailable';
   }
+}
+
+export async function probeAnalytics({ now = new Date(), ...rest }) {
+  const end = new Date(now.getTime() - 5 * 60_000);
+  const start = new Date(end.getTime() - 2 * 60 * 60_000);
+  const result = await readBlogAggregate({ ...rest, start, end });
+  return typeof result === 'string' ? result : (result.groups.length ? 'verified-aggregate' : 'verified-empty-window');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
