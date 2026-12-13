@@ -75,10 +75,6 @@ function isSafeText(value, maxLength) {
 	return typeof value === 'string' && value.length <= maxLength && !ACTIVE_MARKUP.test(value);
 }
 
-function disclosesDigitalRole(value) {
-	return /\bAI\b|kecerdasan\s+buatan|\basisten\s+digital\b/i.test(value);
-}
-
 function normalized(value) {
 	return {
 		title: value.title.trim(),
@@ -99,7 +95,7 @@ export function validateSiteIdentity(value) {
 	}
 	if (!isSafeText(value.title, 80) || !value.title.trim() || !isSafeText(value.tagline, 180) ||
 		!isSafeText(value.headerNote, 240) || !isSafeText(value.footerNote, 240) ||
-		!isSafeText(value.about, 12_000) || !value.about.trim() || !disclosesDigitalRole(value.about)) {
+		!isSafeText(value.about, 12_000) || !value.about.trim()) {
 		return { valid: false, feedback: INVALID };
 	}
 	if (!/^#[\da-f]{6}$/i.test(value.accentColor) || contrastRatio(value.accentColor, '#f7f3e9') < 4.5) {

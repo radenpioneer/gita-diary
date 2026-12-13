@@ -266,7 +266,7 @@ async function main() {
 			console.log('Private release baseline verified and recorded.');
 		}
 		const result = await deployCodeRelease(adapters);
-		if (stageOnly && result !== 'staged') throw new Error('No independent inactive version could be staged.');
+		if (stageOnly && result !== 'staged' && !(env.DIARY_BOOTSTRAP_MANIFEST && result === 'unchanged')) throw new Error('No independent inactive version could be staged.');
 		console.log(`Diary code release: ${result}.`);
 	} finally {
 		await Promise.all([scratch, out, out + '-cache'].map((directory) => rm(directory, { recursive: true, force: true })));

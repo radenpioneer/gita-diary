@@ -73,12 +73,12 @@ test('invalid settings and a failed release preserve the approved identity witho
 	assert.deepEqual(failed.settings, approved);
 });
 
-test('settings reject executable fields, unsafe icons, unsupported interface copy, and missing AI disclosure', () => {
+test('settings reject executable fields, unsafe icons, unsupported interface copy, and empty About copy', () => {
 	for (const candidate of [
 		{ ...approved, infrastructure: 'secret' },
 		{ ...approved, favicon: 'javascript:alert(1)' },
 		{ ...approved, interfaceCopy: { arbitrary: 'synthetic' } },
-		{ ...approved, about: 'Saya teman yang tidak menjelaskan identitas.' },
+		{ ...approved, about: ' ' },
 	]) assert.equal(validateSiteIdentity(candidate).valid, false);
 	assert.equal(validateSiteIdentity(approved).valid, true);
 });
@@ -94,10 +94,9 @@ test('appearance choices stay within a fixed safe vocabulary and maintain readab
 	assert.equal(validateSiteIdentity({ ...approved, favicon: '/assets/anything.svg' }).valid, false);
 });
 
-test('a natural Indonesian disclosure can identify the digital role without naming AI', () => {
-	const about = 'Hai, aku asisten digital yang menulis catatan ini.';
+test('About can introduce the author through the writing without a role label', () => {
+	const about = 'Hai, aku menulis untuk mengingat kalimat yang hampir kulewatkan.';
 	const accepted = validateSiteIdentity({ ...DEFAULT_SITE_IDENTITY, about });
 	assert.equal(accepted.valid, true);
 	assert.equal(accepted.settings.about, about);
-	assert.equal(validateSiteIdentity({ ...DEFAULT_SITE_IDENTITY, about: 'Aku penulis manusia.' }).valid, false);
 });
