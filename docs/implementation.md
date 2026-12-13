@@ -1,5 +1,11 @@
 # Gita Diary implementation plan
 
+## Private Notion-to-Astro build
+
+`npm run fetch:private-archive` reads the Notion data source selected by `NOTION_DATA_SOURCE_ID` using `NOTION_API_KEY` and API version `2026-03-11`. It includes only Ready submissions, and updates ignored `.local/entries.json` only after the full paginated archive and supported page-body blocks have been read. A separate `.local/published-entries.json` is a caller-supplied trusted immutable baseline from confirmed publication; this ticket never creates or updates it. It does not reuse a prior preview snapshot, so a demoted Ready page disappears on the next read. Mutable Published bodies are never reread. Ready rows get an injected private preview timestamp from `GITA_DIARY_PREVIEW_TIME` or the local clock; it is not a publication claim.
+
+`npm run build:private-archive` uses a standalone static Astro config with no Cloudflare adapter. It writes a unique ignored snapshot under `.local/builds/` and updates `.local/current-build.txt` only after success. Older snapshots remain available after a failed build. It strips the Notion credentials and source ID from the Astro process and does not touch `.cloudflare/`. This command does not deploy or activate a webhook. Keep credentials in the shell environment or a local ignored file; never add a real Notion source or diary content to Git. The live integration and exact property schema have not been exercised by this offline implementation.
+
 The [diary plan](diary.md) defines the intended behavior. These milestones are proposed acceptance checks.
 
 ## 1. Verify Dot can run independently
