@@ -1,4 +1,4 @@
-const DAY_MS = 24 * 60 * 60 * 1000;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const dateParts = new Intl.DateTimeFormat('en-CA', {
 	timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit',
 });
@@ -16,6 +16,7 @@ const graphQlEndpoint = 'https://api.cloudflare.com/client/v4/graphql';
 const cloudflareQuery = `query DailyPageViews($zoneTag: string!, $filter: filter) {
 	viewer {
 		zones(filter: { zoneTag: $zoneTag }) {
+			zoneTag
 			groups: httpRequests1mGroups(limit: 5000, filter: $filter) {
 				dimensions { datetimeFiveMinutes }
 				sum {
@@ -33,8 +34,14 @@ function utcForWibMidnight(day) {
 }
 
 function checkedCloudflareGroups(payload) {
-	const groups = payload?.data?.viewer?.zones?.[0]?.groups;
-	if (!Array.isArray(groups)) throw new Error('Cloudflare aggregate data unavailable');
+	const zones = payload?.data?.viewer?.zones;
+	if (!Array.isArray(zones) || zones.length !== 1 || !Array.isArray(zones[0]?.groups)) {
+		throw new Error('Cloudflare aggregate data unavailable');
+	}
+	return zones[0];
+}
+
+function checkedGroups(groups) {
 	if (groups.length >= 5000) throw new Error('Cloudflare aggregate result may be truncated');
 	return groups;
 }
@@ -76,9 +83,13 @@ export function createCloudflareReadershipSource({ zoneTag, hostname, apiToken, 
 		if (!response.ok) throw new Error(`Cloudflare aggregate request failed (HTTP ${response.status})`);
 		const payload = await response.json().catch(() => { throw new Error('Cloudflare aggregate response was invalid'); });
 		if (payload?.errors?.length) throw new Error('Cloudflare aggregate query failed');
+		const zone = checkedCloudflareGroups(payload);
+		if (typeof zone.zoneTag !== 'string' || zone.zoneTag.toLowerCase() !== zoneTag.toLowerCase()) {
+			throw new Error('Cloudflare aggregate zone did not match');
+		}
 		let dailyPageViews = 0;
 		const countries = {};
-		for (const group of checkedCloudflareGroups(payload)) {
+		for (const group of checkedGroups(zone.groups)) {
 			const pageViews = group?.sum?.pageViews;
 			const countryRows = group?.sum?.countryMap;
 			if (!Number.isSafeInteger(pageViews) || pageViews < 0 || !Array.isArray(countryRows)) {
@@ -102,12 +113,18 @@ export function createCloudflareReadershipSource({ zoneTag, hostname, apiToken, 
 }
 
 // Adapt the report object to the existing exact-field allowlisted pilot writer.
-export function createNotionAnalyticsReportWriter({ writer, pageId }) {
-	if (!writer || typeof writer.write !== 'function' || typeof pageId !== 'string' ||
-		!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(pageId)) {
+export function createNotionAnalyticsReportWriter({ resolveTarget }) {
+	if (typeof resolveTarget !== 'function') {
 		throw new Error('Invalid private analytics report writer');
 	}
-	return (report) => writer.write({ kind: 'analytics', pageId, values: report.metrics });
+	return async (report) => {
+		const target = await resolveTarget(report);
+		if (!target || typeof target !== 'object' || !target.writer || typeof target.writer.write !== 'function' ||
+			typeof target.pageId !== 'string' || !uuid.test(target.pageId)) {
+			throw new Error('Private analytics report target is not configured');
+		}
+		return target.writer.write({ kind: 'analytics', pageId: target.pageId, values: report.metrics });
+	};
 }
 
 function validCount(value) {
@@ -135,7 +152,7 @@ function safeAggregate(metrics) {
 	return {
 		dailyPageViews,
 		weeklyUniqueVisitors,
-		viewsPerEntry: map(viewsPerEntry, (key) => /^\/[a-z0-9/-]+$/.test(key) && key.startsWith('/entry/')),
+		viewsPerEntry: map(viewsPerEntry, (key) => uuid.test(key)),
 		countries: map(countries, (key) => /^[A-Z]{2}$/.test(key)),
 	};
 }

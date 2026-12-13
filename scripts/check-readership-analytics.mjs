@@ -9,7 +9,10 @@ import { createPilotWriter } from '../publisher/pilot-writes.mjs';
 const aggregate = {
 	dailyPageViews: 12,
 	weeklyUniqueVisitors: 8,
-	viewsPerEntry: { '/entry/a1': 7, '/entry/b2': 5 },
+	viewsPerEntry: {
+		'00000000-0000-4000-8000-000000000011': 7,
+		'00000000-0000-4000-8000-000000000012': 5,
+	},
 	countries: { ID: 6, SG: 2 },
 };
 
@@ -30,7 +33,10 @@ assert.deepEqual(report.day, '2026-12-12');
 assert.deepEqual(report.week, { start: '2026-12-06', end: '2026-12-12' });
 assert.deepEqual(observed[0], { day: '2026-12-12', week: { start: '2026-12-06', end: '2026-12-12' } });
 assert.equal(report.metrics.dailyPageViews, 12);
-assert.deepEqual(report.metrics.viewsPerEntry, { '/entry/a1': 7, '/entry/b2': 5 });
+assert.deepEqual(report.metrics.viewsPerEntry, {
+	'00000000-0000-4000-8000-000000000011': 7,
+	'00000000-0000-4000-8000-000000000012': 5,
+});
 assert.deepEqual(report.metrics.countries, { ID: 6, SG: 2 });
 assert.equal(report.labels.weeklyUniqueVisitors, 'Perkiraan pengunjung unik (agregat)');
 
@@ -83,7 +89,7 @@ const source = createCloudflareReadershipSource({
 	apiToken: 'synthetic-cloudflare-token',
 	request: async (url, options) => {
 		cloudflareRequests.push({ url, ...options, body: JSON.parse(options.body) });
-		return Response.json({ data: { viewer: { zones: [{ groups: [
+		return Response.json({ data: { viewer: { zones: [{ zoneTag: 'a'.repeat(32), groups: [
 			{ sum: { pageViews: 4, countryMap: [{ requests: 4, clientCountryName: 'ID' }] } },
 			{ sum: { pageViews: 8, countryMap: [
 				{ requests: 2, clientCountryName: 'ID' }, { requests: 6, clientCountryName: 'SG' },
@@ -109,6 +115,17 @@ assert.deepEqual(cloudflareRequests[0].body.variables.filter, {
 assert.match(cloudflareRequests[0].body.query, /httpRequests1mGroups[\s\S]*pageViews/);
 assert.doesNotMatch(cloudflareRequests[0].body.query, /clientIP|clientRequestQuery|userAgent|clientRequestPath/);
 
+const mismatchedZoneSource = createCloudflareReadershipSource({
+	zoneTag: 'c'.repeat(32), hostname: 'diary.example.test', apiToken: 'synthetic-token',
+	request: async () => Response.json({ data: { viewer: { zones: [{ zoneTag: 'd'.repeat(32), groups: [] }] } } }),
+});
+await assert.rejects(mismatchedZoneSource({ day: '2027-01-01' }), /zone did not match/);
+const missingZoneSource = createCloudflareReadershipSource({
+	zoneTag: 'c'.repeat(32), hostname: 'diary.example.test', apiToken: 'synthetic-token',
+	request: async () => Response.json({ data: { viewer: { zones: [] } } }),
+});
+await assert.rejects(missingZoneSource({ day: '2027-01-01' }), /data unavailable/);
+
 const unavailableSource = createCloudflareReadershipSource({
 	zoneTag: 'b'.repeat(32),
 	hostname: 'diary.example.test',
@@ -128,26 +145,57 @@ assert.deepEqual(unavailableProviderReport.metrics, {
 });
 
 const notionCalls = [];
-const reportPage = '00000000-0000-4000-8000-000000000002';
-const allowlistedWriter = createPilotWriter({
-	feedback: { pageId: '00000000-0000-4000-8000-000000000001', token: 'synthetic-feedback-token' },
-	analytics: { pageId: reportPage, token: 'synthetic-analytics-token' },
+const reportPages = {
+	'2026-12-12': '00000000-0000-4000-8000-000000000002',
+	'2026-12-14': '00000000-0000-4000-8000-000000000003',
+};
+const notionWriters = new Map(Object.entries(reportPages).map(([day, pageId], index) => [day, createPilotWriter({
+	feedback: { pageId: `00000000-0000-4000-8000-00000000000${index + 4}`, token: `synthetic-feedback-${day}` },
+	analytics: { pageId, token: `synthetic-analytics-${day}` },
 	request: async (url, options) => {
 		notionCalls.push({ url, ...options, body: JSON.parse(options.body) });
 		return new Response(null, { status: 200 });
 	},
+})]));
+const reportWriter = createNotionAnalyticsReportWriter({
+	resolveTarget: (report) => reportPages[report.day]
+		? { writer: notionWriters.get(report.day), pageId: reportPages[report.day] }
+		: null,
 });
-const endToEnd = await createDailyReadershipReport({
-	now: atWibMorning,
-	readAggregates: source,
-	writeReport: createNotionAnalyticsReportWriter({ writer: allowlistedWriter, pageId: reportPage }),
-});
+const endToEnd = await createDailyReadershipReport({ now: atWibMorning, readAggregates: source, writeReport: reportWriter });
 assert.equal(endToEnd.metrics.dailyPageViews, 12);
 assert.equal(endToEnd.metrics.weeklyUniqueVisitors, null);
 assert.equal(notionCalls.length, 1);
-assert.equal(notionCalls[0].url, 'https://api.notion.com/v1/pages/' + reportPage);
+assert.equal(notionCalls[0].url, 'https://api.notion.com/v1/pages/' + reportPages['2026-12-12']);
 assert.deepEqual(Object.keys(notionCalls[0].body.properties).sort(), [
 	'Approximate Countries', 'Daily Page Views', 'Estimated Weekly Unique Visitors', 'Views per Entry',
 ].sort());
-assert.equal(notionCalls[0].headers.Authorization, 'Bearer synthetic-analytics-token');
+assert.equal(notionCalls[0].headers.Authorization, 'Bearer synthetic-analytics-2026-12-12');
+
+const nextDay = await createDailyReadershipReport({
+	now: new Date('2026-12-14T23:00:00.000Z'),
+	readAggregates: async () => ({ ...aggregate, viewsPerEntry: { '00000000-0000-4000-8000-000000000099': 7 } }),
+	writeReport: reportWriter,
+});
+assert.equal(nextDay.day, '2026-12-14');
+assert.deepEqual(JSON.parse(notionCalls[1].body.properties['Views per Entry'].rich_text[0].text.content), {
+	'00000000-0000-4000-8000-000000000099': 7,
+});
+await createDailyReadershipReport({ now: atWibMorning, readAggregates: source, writeReport: reportWriter });
+assert.deepEqual(notionCalls.map(({ url }) => url), [
+	'https://api.notion.com/v1/pages/' + reportPages['2026-12-12'],
+	'https://api.notion.com/v1/pages/' + reportPages['2026-12-14'],
+	'https://api.notion.com/v1/pages/' + reportPages['2026-12-12'],
+]);
+assert.equal(notionCalls[2].headers.Authorization, 'Bearer synthetic-analytics-2026-12-12');
+const missingTargetWriter = createNotionAnalyticsReportWriter({ resolveTarget: () => null });
+await assert.rejects(createDailyReadershipReport({
+	now: atWibMorning, readAggregates: async () => aggregate, writeReport: missingTargetWriter,
+}), /target is not configured/);
+const pathKeyReport = await createDailyReadershipReport({
+	now: atWibMorning,
+	readAggregates: async () => ({ ...aggregate, viewsPerEntry: { '/entry/private-id': 1 } }),
+	writeReport: async () => {},
+});
+assert.equal(pathKeyReport.metrics.viewsPerEntry, null);
 console.log('Readership analytics report checks passed');
