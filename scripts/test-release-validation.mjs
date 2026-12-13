@@ -13,7 +13,7 @@ test('safe Ready content reaches release only when its version still matches aut
 	const result = await prepareRelease({ submissions: [base], authorizedVersions: { 'entry-1': 'v1' }, privateTerms: ['Synthetic Companion Name'] });
 	assert.equal(result.entries.length, 1);
 	assert.equal(result.feedback.length, 0);
-	const edited = await prepareRelease({ submissions: [{ ...base, version: 'v2' }], authorizedVersions: { 'entry-1': 'v1' } });
+	const edited = await prepareRelease({ submissions: [{ ...base, version: 'v2' }], authorizedVersions: { 'entry-1': 'v1' }, privateFeedback: async () => {} });
 	assert.deepEqual(edited.entries, []);
 	assert.equal(edited.feedback[0].feedback, 'Versi naskah berubah setelah izin publikasi. Periksa kembali, lalu tandai Ready lagi.');
 });
@@ -27,7 +27,10 @@ test('private identifiers, third-party details, unsafe markup and invalid links 
 		[{ ...base, content: '<script>alert(1)</script>' }, 'Periksa kembali naskah: format aktif atau markup tidak diizinkan.'],
 		[{ ...base, url: 'javascript:alert(1)' }, 'Periksa kembali naskah: tautan tidak valid atau tidak aman.'],
 		[{ ...base, settings: { title: '<img src=x onerror=alert(1)>' } }, 'Periksa kembali pengaturan: format aktif atau markup tidak diizinkan.'],
-		[{ ...base, metadata: { excerpt: 'Synthetic Companion Name' } }, 'Periksa kembali metadata: ada informasi pribadi yang perlu disamarkan.'],
+		[{ ...base, settings: { title: 'Synthetic Companion Name' } }, 'Periksa kembali naskah: ada nama atau identitas pribadi yang perlu disamarkan.'],
+		[{ ...base, url: 'https://diary.example/Synthetic%20Companion%20Name' }, 'Periksa kembali naskah: ada nama atau identitas pribadi yang perlu disamarkan.'],
+		[{ ...base, metadata: { publishedAt: '2026-12-13T10:00:00Z', hidden: 'Synthetic Companion Name' } }, 'Pengiriman ditahan karena ada data yang belum didukung untuk publikasi.'],
+		[{ ...base, settings: { title: 'Catatan Gita', privateNote: 'Synthetic Companion Name' } }, 'Pengiriman ditahan karena ada data yang belum didukung untuk publikasi.'],
 	];
 	for (const [submission, message] of cases) {
 		const result = await prepareRelease({ submissions: [submission], authorizedVersions: { 'entry-1': 'v1' }, privateTerms: ['Synthetic Companion Name', 'Synthetic Third Person'], privateFeedback: async () => {} });
@@ -35,6 +38,16 @@ test('private identifiers, third-party details, unsafe markup and invalid links 
 		assert.equal(result.feedback[0].feedback, message);
 		assert.doesNotMatch(JSON.stringify(result), /Synthetic|500|12\.000|script|javascript/i);
 	}
+});
+
+test('requires a valid stable ID, nonempty text body, and an actual private feedback writer', async () => {
+	for (const submission of [{ ...base, id: '../secret' }, { ...base, content: '   ' }]) {
+		const result = await prepareRelease({ submissions: [submission], authorizedVersions: { [submission.id]: 'v1' }, privateFeedback: async () => {} });
+		assert.deepEqual(result.entries, []);
+		assert.equal(result.feedback.length, 1);
+	}
+	const rejected = await prepareRelease({ submissions: [{ ...base, content: 'Synthetic Companion Name' }], authorizedVersions: { 'entry-1': 'v1' }, privateTerms: ['Synthetic Companion Name'] });
+	assert.deepEqual(rejected, { state: 'retry', entries: [], feedback: [] });
 });
 
 test('content rejection stays private and corrected Draft remains excluded until explicitly Ready again', async () => {
@@ -58,6 +71,11 @@ test('validator outage holds every entry and does not blame the submission', asy
 test('malformed validator output fails closed', async () => {
 	const result = await prepareRelease({ submissions: [base], authorizedVersions: { 'entry-1': 'v1' }, validator: async () => undefined });
 	assert.deepEqual(result, { state: 'retry', entries: [], feedback: [] });
+	const inheritedAuthorization = Object.create({ 'entry-1': 'v1' });
+	const inherited = await prepareRelease({ submissions: [base], authorizedVersions: inheritedAuthorization });
+	assert.deepEqual(inherited, { state: 'retry', entries: [], feedback: [] });
+	const inheritedFinding = await prepareRelease({ submissions: [base], authorizedVersions: { 'entry-1': 'v1' }, validator: async () => ({ code: 'toString' }) });
+	assert.deepEqual(inheritedFinding, { state: 'retry', entries: [], feedback: [] });
 });
 
 test('private feedback write failure is technical retry and never leaks content', async () => {
