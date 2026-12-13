@@ -3,6 +3,8 @@ import { spawn } from 'node:child_process';
 import { access, readFile, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { packDiaryRelease } from './pack-diary-release.mjs';
+import { createReleaseReader } from '../publisher/release-reader.mjs';
 import { selectWithdrawalRelease } from '../publisher/entry-withdrawal.mjs';
 
 const root = process.cwd();
@@ -117,6 +119,22 @@ try {
 	assert.doesNotMatch(artifacts, new RegExp(withdrawnId));
 	assert.doesNotMatch(artifacts, /WITHDRAWN-(?:TITLE|CONTENT)-TICKET-13/);
 	assert.doesNotMatch(artifacts, /PRIVATE-REVISION-(?:ONE|TWO)-TICKET-13/);
+	const bundle = await packDiaryRelease(output);
+	const read = createReleaseReader({
+		control: { status: async () => ({ active: { bundle: bundle.digest } }) },
+		readObject: async key => bundle.objects.get(key),
+	});
+	const request = route => read(new Request('https://gita-diary.invalid' + route));
+	assert.equal(await (await request('/')).text(), index);
+	assert.equal(await (await request('/rss.xml')).text(), feed);
+	assert.equal(await (await request('/sitemap.xml')).text(), sitemap);
+	assert.equal(await (await request('/archive/2026/12/')).text(), archive);
+	const share = await request('/share/entry-entry-02.png');
+	assert.equal(share.status, 200);
+	assert.equal(share.headers.get('content-type'), 'image/png');
+	assert.equal((await request('/entry/' + withdrawnId + '/')).status, 404);
+	assert.equal((await request('/share/entry-' + withdrawnId + '.png')).status, 404);
+
 	console.log('Synthetic withdrawal build excludes withdrawn entry from routes, navigation, archive, RSS, sitemap, and previews.');
 } finally {
 	if (ownsOutput) await rm(output, { recursive: true, force: true });

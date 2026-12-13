@@ -28,3 +28,24 @@ bundle without leaking stale cached pages. The proof is bounded to one stream
 of up to 512 events; safe checkpointing and retention need a separate design.
 No public changes should be enabled just to test the control.
 
+### Verified read path
+
+`packDiaryRelease` accepts only an isolated, already privacy-validated static
+Astro build. It produces a content-addressed manifest and separate immutable
+objects. The fetch handler does not accept artifact keys from visitors:
+it reads the committed digest from the same release control, verifies the
+manifest and route bytes against SHA-256, and serves only allowlisted routes.
+Requests use the release observed at the start of serving; a later request
+does not reuse an earlier response (`Cache-Control: no-store`). Missing or
+corrupt required objects produce 503, never a fallback that could resurrect
+a withdrawn page. A failed *candidate* build leaves the committed release
+alone. A Notion outage is not on the read path.
+
+The shared-authority rehearsal now also drives this handler against real R2
+objects using synthetic input. The production Worker still serves its existing
+approved static assets. Before cutover, verify the deployed reader in a private
+Worker, adopt the exact current production baseline, provide authenticated
+operator-only handoff through the existing private editorial connection, and
+define a safe journal rollover. Do not switch the public route to an empty
+or synthetic release. A request already in flight may finish on its earlier
+release, and previously downloaded copies cannot be recalled.

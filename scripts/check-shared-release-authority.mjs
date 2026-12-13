@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { AwsClient } from 'aws4fetch';
 import { createReleaseControl } from '../publisher/release-control.mjs';
+import { buildPublicBundle, createReleaseReader } from '../publisher/release-reader.mjs';
 import { releaseDecision } from '../publisher/release-decision.mjs';
 
 const env = process.env;
@@ -16,7 +17,7 @@ const first='2026-12-13T14:00:00.000Z';
 const touched=new Set();
 let step='initialize';
 const request=(key,o={})=>{
-  assert.ok(['revoked.json','race.json','lost.json'].includes(key) || /^control-(multi|race)-[1-6]\.json$/.test(key));
+  assert.ok(['revoked.json','race.json','lost.json'].includes(key) || /^control-(multi|race|reader)-[1-6]\.json$/.test(key) || /^object-[a-f0-9]{64}$/.test(key));
   return r2.fetch(uri+key,{ ...o, redirect:'error',signal:AbortSignal.timeout(10000) });
 };
 function build(key) {
@@ -72,8 +73,8 @@ try {
   assert.equal(r.writes,1);
   console.log('PROVIDER_PASS: restart recovered the original receipt without a second write');
   step='multi-generation editorial control';
-  const journal=(name,failSlot,clock=()=>first) => createReleaseControl({
-    baseline,now:clock,store:{
+  const journal=(name,failSlot,clock=()=>first,baselineBundle=baseline) => createReleaseControl({
+    baseline:baselineBundle,now:clock,store:{
       async read(n){
         const r=await request('control-'+name+'-'+n+'.json');
         if(r.status===404)return null;
@@ -112,6 +113,44 @@ try {
   assert.deepEqual(competing.map(x=>x.result).sort(),['committed','stale-view']);
   assert.equal((await contender.status()).generation,2);
   console.log('PROVIDER_PASS: one editorial control validated exact bundles, concurrent cancellation, and restart recovery');
+
+  step='verified reader over private storage';
+  const before=await buildPublicBundle(new Map([
+    ['/','Synthetic baseline'],['/entry/synthetic/','Synthetic entry'],
+    ['/rss.xml','<rss>synthetic</rss>'],
+  ]));
+  const after=await buildPublicBundle(new Map([
+    ['/','Synthetic replacement'],['/rss.xml','<rss/>'],
+  ]));
+  for(const [hash,bytes] of new Map([...before.objects,...after.objects])){
+    const key='object-'+hash;
+    touched.add(key);
+    const r=await request(key,{method:'PUT',headers:{'If-None-Match':'*'},body:bytes,aws:{allHeaders:true}});
+    assert.ok(r.ok,'R2 immutable artifact write failed ('+r.status+')');
+  }
+  const readerCtl=journal('reader',null,()=>first,before.digest);
+  const serve=createReleaseReader({
+    control:readerCtl,
+    async readObject(hash,limit){
+      const r=await request('object-'+hash);
+      if(r.status===404)return null;
+      const length=r.headers.get('content-length');
+      assert.ok(r.ok&&/^[0-9]+$/.test(length??'')&&Number(length)<=limit,'R2 artifact read failed');
+      return new Uint8Array(await r.arrayBuffer());
+    },
+  });
+  const get=route=>serve(new Request('https://private-rehearsal.invalid'+route));
+  assert.equal(await (await get('/entry/synthetic/')).text(),'Synthetic entry');
+  assert.equal((await readerCtl.execute(cmd('approve',0,'approve-replacement',version,after.digest))).result,'committed');
+  assert.equal(await (await get('/')).text(),'Synthetic baseline');
+  assert.equal((await readerCtl.execute(cmd('activate',1,'activate-replacement',version,after.digest))).result,'committed');
+  assert.equal(await (await get('/')).text(),'Synthetic replacement');
+  assert.equal((await get('/entry/synthetic/')).status,404);
+  assert.equal(await (await get('/rss.xml')).text(),'<rss/>');
+  assert.equal((await get('/')).headers.get('cache-control'),'no-store');
+  assert.ok((await request('object-'+after.digest,{method:'DELETE'})).ok);
+  assert.equal((await get('/')).status,503);
+  console.log('PROVIDER_PASS: verified reader served the active bundle only, removed withdrawn routes, and failed closed on missing R2 data');
 
 } catch(e) {
   console.error('Shared release rehearsal failed at '+step+': '+e.message);
