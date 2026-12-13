@@ -11,6 +11,7 @@
 		"test:analytics": "node scripts/check-readership-analytics.mjs",
 		"test:reader": "node scripts/check-reader-build.mjs",
 		"test:notion-publishing": "node --test scripts/test-notion-publishing.mjs",
+		"test:release-validation": "node --test scripts/test-release-validation.mjs",
 		"fetch:private-archive": "node scripts/fetch-notion-archive.mjs",
 		"build:private-archive": "node scripts/build-private-archive.mjs",
 		"preview": "astro build && astro preview",
