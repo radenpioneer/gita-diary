@@ -19,7 +19,8 @@
 		"astro": "astro",
 		"generate-types": "cf workers types",
 		"deploy": "astro build && wrangler deploy",
-		"cf-typegen": "wrangler types"
+		"cf-typegen": "wrangler types",
+		"test:deployment": "node --test scripts/test-cloudflare-deployment.mjs"
 	},
 	"dependencies": {
 		"@astrojs/cloudflare": "^15.0.0",
