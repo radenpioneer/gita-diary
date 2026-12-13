@@ -4,7 +4,6 @@ import { validateSiteIdentity } from '../src/lib/site-identity.mjs';
 import { parseEntrySnapshot } from '../src/lib/entry-snapshot.mjs';
 
 export const WORKER = 'gita-diary';
-export const HOSTNAME = new URL(PRIMARY_ORIGIN).hostname;
 export const PROOF_PATH = '/release-proof.json';
 export const VERSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const COMMIT = /^[0-9a-f]{40}$/;
@@ -38,8 +37,13 @@ export async function deployCodeRelease({ commit, active, readBaseline, build, u
 	if (!await isLatestMain(commit)) return 'stale';
 	const initialVersion = await active();
 	const baseline = parseBaseline(await readBaseline(initialVersion), initialVersion);
+	if (baseline.proof && !await verify({ version: initialVersion, proof: baseline.proof, required: true })) {
+		throw new Error('Current public release proof could not be verified.');
+	}
 	if (baseline.commit === commit) {
-		if (!await verify({ version: initialVersion, proof: baseline.proof, required: !!baseline.proof })) throw new Error('Current live release could not be verified.');
+		if (!baseline.proof && !await verify({ version: initialVersion, required: false })) {
+			throw new Error('Current live release could not be verified.');
+		}
 		return 'unchanged';
 	}
 	const proof = hash({ commit, entries: baseline.entries, identity: baseline.identity });

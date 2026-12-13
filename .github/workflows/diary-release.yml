@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       cloudflare_check:
-        description: Verify the configured Cloudflare account and Worker without deploying
+        description: Verify the configured Cloudflare Worker without deploying
         type: boolean
         default: false
       r2_check:

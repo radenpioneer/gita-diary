@@ -124,3 +124,19 @@ test('recover a lost provider confirmation without promoting twice', async () =>
 	assert.equal(result, 'deployed');
 	assert.equal(run.calls.filter((step) => step === 'promote').length, 1);
 });
+
+test('a mismatched public baseline proof stops a code release before building', async () => {
+	const run = sandbox();
+	const proof = hash({ commit: baseline.commit, entries: baseline.entries, identity: baseline.identity });
+	await assert.rejects(deployCodeRelease({
+		...run.adapters, readBaseline: async () => ({ ...baseline, proof }),
+		verify: async ({ version, proof: received, required }) => {
+			assert.equal(version, previous);
+			assert.equal(received, proof);
+			assert.equal(required, true);
+			return false;
+		},
+	}), /public release proof/);
+	assert.deepEqual(run.calls, []);
+	assert.equal(run.live, previous);
+});

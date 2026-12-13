@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AwsClient } from 'aws4fetch';
-import { deployCodeRelease, HOSTNAME, PROOF_PATH, VERSION_ID, WORKER } from '../publisher/github-release.mjs';
+import { deployCodeRelease, PROOF_PATH, VERSION_ID, WORKER } from '../publisher/github-release.mjs';
 import { PRIMARY_ORIGIN } from '../src/lib/search-and-sharing.mjs';
 
 const env = process.env;
@@ -60,27 +60,15 @@ async function run(command, args, cwd, extraEnv) {
 	});
 }
 
-async function checkDomain() {
-	checkStep = 'custom domain read';
-	const domains = await cloud(`domains?hostname=${encodeURIComponent(HOSTNAME)}`);
-	const exact = domains?.filter((domain) => domain.hostname === HOSTNAME && domain.service === WORKER);
-	if (exact?.length !== 1) throw new Error('Production hostname is not assigned to the intended Worker.');
-}
-
 async function checkPreviewSettings() {
 	checkStep = 'preview settings read';
 	const subdomain = await cloud(`scripts/${WORKER}/subdomain`);
 	if (subdomain?.enabled !== false || subdomain?.previews_enabled !== false) throw new Error('Preview paths must remain disabled.');
 }
 
-async function checkRouting() {
-	await checkDomain();
-	await checkPreviewSettings();
-}
-
 async function checkPermissions() {
 	let allPass = true;
-	for (const check of [checkDomain, checkPreviewSettings, active]) {
+	for (const check of [checkPreviewSettings, active]) {
 		checkStatus = undefined;
 		try {
 			await check();
@@ -112,7 +100,7 @@ function baselineUrl(version) {
 async function main() {
 	requireCloudflareConfig();
 	if (checkOnly) return checkPermissions();
-	await checkRouting();
+	await checkPreviewSettings();
 	requireStoreConfig();
 	const r2 = new AwsClient({ accessKeyId: env.DIARY_R2_ACCESS_KEY, secretAccessKey: env.DIARY_R2_SECRET_KEY, service: 's3', region: 'auto' });
 	const scratch = await mkdtemp(path.join(tmpdir(), 'diary-code-'));
@@ -160,7 +148,7 @@ async function main() {
 				if (!response.ok) throw new Error('Immutable manifest write failed.');
 			},
 			promote: async ({ expected, candidate }) => {
-				await checkRouting();
+				await checkPreviewSettings();
 				if (await active() !== expected) throw new Error('Live deployment changed before promotion.');
 				await cloud(`scripts/${WORKER}/deployments`, { strategy: 'percentage', versions: [{ version_id: candidate, percentage: 100 }] });
 			},
@@ -171,7 +159,7 @@ async function main() {
 							const screen = await bounded(PRIMARY_ORIGIN + '/');
 							const response = required ? await bounded(`${PRIMARY_ORIGIN}${PROOF_PATH}?version=${version}`, { cache: 'no-store' }) : null;
 							if (screen.ok && (!required || (response.ok && (await response.json()).proof === proof))) {
-								await checkRouting();
+								await checkPreviewSettings();
 								return true;
 							}
 						}
