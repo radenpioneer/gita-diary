@@ -49,6 +49,55 @@ function parseEvent(body) {
 	}
 }
 
+function trustedOrigin(value) {
+	if (typeof value !== 'string') return null;
+	try {
+		const url = new URL(value);
+		if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null;
+		if (value !== url.origin && value !== `${url.origin}/`) return null;
+		return url.origin;
+	} catch {
+		return null;
+	}
+}
+
+function isCanonicalPermalink({ id, url, origin }) {
+	return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id)
+		&& typeof url === 'string' && url === `${origin}/entry/${id}/`;
+}
+
+function validLease(lease) {
+	return lease && typeof lease === 'object' && typeof lease.token === 'string' && lease.token.length > 0
+		&& Number.isSafeInteger(lease.fence) && lease.fence > 0;
+}
+
+async function gateSubmission(current, adapters) {
+	let feedbackWriteFailed = false;
+	const gate = await prepareRelease({
+		submissions: [{ ...current.submission, status: 'Ready', version: current.version }],
+		authorizedVersions: { [current.submission.id]: current.authorizedVersion },
+		privateTerms: Array.isArray(adapters.privateTerms) ? adapters.privateTerms : [],
+		validator: adapters.validator,
+		privateFeedback: async ({ status, feedback }) => {
+			const stored = await adapters.writePrivateFeedback({ pageId: current.pageId, expectedVersion: current.version, status, feedback });
+			if (stored !== true) {
+				feedbackWriteFailed = true;
+				throw new Error('Private feedback write not confirmed.');
+			}
+		},
+	});
+	return feedbackWriteFailed ? { ...gate, state: 'retry', entries: [], feedback: [] } : gate;
+}
+
+function stillAuthorized(current, latest, expectedHash, latestHash) {
+	return latest?.id === current.id
+		&& latest.pageId === current.pageId
+		&& latest.version === current.version
+		&& latest.authorizedVersion === current.authorizedVersion
+		&& latest.status === 'Publishing'
+		&& latestHash === expectedHash;
+}
+
 function matchesVerifiedRelease(verification, { releaseId, entryUrl, contentHash }) {
 	return verification?.ready === true
 		&& verification.version === releaseId
@@ -80,6 +129,8 @@ export async function handleNotionWebhook({ request, verificationToken, adapters
 	const event = parseEvent(body);
 	if (!event) return { status: 'rejected', reason: 'invalid-event' };
 	if (event.ignored) return { status: 'ignored', reason: 'irrelevant-event' };
+	const origin = trustedOrigin(adapters.publicOrigin);
+	if (!origin) return { status: 'retry' };
 
 	try {
 		const current = await adapters.getCurrentSubmission(event.pageId);
@@ -87,21 +138,15 @@ export async function handleNotionWebhook({ request, verificationToken, adapters
 		if (current.pageId !== event.pageId || typeof current.version !== 'string' || !current.version || current.authorizedVersion !== current.version) return { status: 'ignored', reason: 'authorization-mismatch' };
 		if (!['Ready', 'Publishing'].includes(current.status)) return { status: 'ignored', reason: 'not-ready' };
 		const submission = current.submission;
-		if (!submission || submission.id !== current.id) return { status: 'retry' };
+		if (!submission || submission.id !== current.id || !isCanonicalPermalink({ id: submission.id, url: submission.url, origin })) return { status: 'retry' };
 		const lockKey = `${current.pageId}:${current.version}`;
-		const locked = await adapters.acquireReleaseLock({ key: lockKey, leaseSeconds: 300 });
-		if (locked !== true) return { status: 'ignored', reason: 'release-in-progress' };
+		const lease = await adapters.acquireReleaseLock({ key: lockKey, leaseSeconds: 300 });
+		if (!validLease(lease)) return { status: 'ignored', reason: 'release-in-progress' };
 		try {
-			const claimed = await adapters.markPublishing({ pageId: current.pageId, expectedVersion: current.version });
+			const claimed = await adapters.markPublishing({ pageId: current.pageId, expectedVersion: current.version, authorizedVersion: current.authorizedVersion, leaseToken: lease.token, leaseFence: lease.fence });
 			if (claimed !== true) return { status: 'retry' };
 
-			const gate = await prepareRelease({
-				submissions: [{ ...submission, status: 'Ready', version: current.version }],
-				authorizedVersions: { [submission.id]: current.authorizedVersion },
-				privateTerms: Array.isArray(adapters.privateTerms) ? adapters.privateTerms : [],
-				validator: adapters.validator,
-				privateFeedback: async ({ status, feedback }) => adapters.writePrivateFeedback({ pageId: current.pageId, expectedVersion: current.version, status, feedback }),
-			});
+			const gate = await gateSubmission(current, adapters);
 			if (gate.state !== 'ready') return { status: 'retry' };
 			if (gate.feedback.length) return { status: 'needs-revision' };
 			if (gate.entries.length !== 1) return { status: 'retry' };
@@ -113,22 +158,49 @@ export async function handleNotionWebhook({ request, verificationToken, adapters
 				const verification = await adapters.verifyDeployment({ deployment: { version: deployed.version, url: deployed.deploymentUrl }, expectedVersion: deployed.version, entryUrl: authorizedSubmission.url });
 				if (matchesVerifiedRelease(verification, { releaseId: deployed.version, entryUrl: authorizedSubmission.url, contentHash })) {
 					const publishedAt = verification.publishedAt;
-					const saved = await adapters.markPublished({ pageId: current.pageId, expectedVersion: current.version, version: current.version, url: authorizedSubmission.url, publishedAt });
+					const saved = await adapters.markPublished({ pageId: current.pageId, expectedVersion: current.version, authorizedVersion: current.authorizedVersion, leaseToken: lease.token, leaseFence: lease.fence, version: current.version, url: authorizedSubmission.url, publishedAt });
 					return saved === true ? { status: 'published', version: current.version, url: authorizedSubmission.url } : { status: 'retry' };
 				}
 			}
 
 			const build = await adapters.buildRelease({ authorizedSubmission, expectedVersion: current.version, contentHash });
 			if (!build || typeof build.releaseId !== 'string' || !build.releaseId || build.contentHash !== contentHash || !build.artifact || build.entryUrl !== authorizedSubmission.url) return { status: 'retry' };
-			const deployment = await adapters.deployRelease({ artifact: build.artifact, releaseId: build.releaseId, contentHash });
+			const latest = await adapters.getCurrentSubmission(current.pageId);
+			if (!latest || latest.id !== current.id || latest.pageId !== current.pageId || latest.version !== current.version || latest.authorizedVersion !== current.authorizedVersion || latest.status !== 'Publishing') return { status: 'retry' };
+			if (!isCanonicalPermalink({ id: latest.submission?.id, url: latest.submission?.url, origin })) return { status: 'retry' };
+			const refreshedGate = await gateSubmission(latest, adapters);
+			if (refreshedGate.state !== 'ready') return { status: 'retry' };
+			if (refreshedGate.feedback.length) return { status: 'needs-revision' };
+			if (refreshedGate.entries.length !== 1) return { status: 'retry' };
+			const refreshedHash = await digest(JSON.stringify(refreshedGate.entries[0]));
+			if (!stillAuthorized(current, latest, contentHash, refreshedHash)) return { status: 'retry' };
+
+			const refreshedSourceHash = await digest(JSON.stringify(latest.submission));
+			const finalSource = await adapters.getCurrentSubmission(current.pageId);
+			if (!finalSource || finalSource.id !== current.id || finalSource.pageId !== current.pageId
+				|| finalSource.version !== current.version || finalSource.authorizedVersion !== current.authorizedVersion
+				|| finalSource.status !== 'Publishing'
+				|| !isCanonicalPermalink({ id: finalSource.submission?.id, url: finalSource.submission?.url, origin })
+				|| await digest(JSON.stringify(finalSource.submission)) !== refreshedSourceHash) return { status: 'retry' };
+
+			const deployment = await adapters.deployRelease({
+				artifact: build.artifact,
+				releaseId: build.releaseId,
+				contentHash,
+				pageId: current.pageId,
+				expectedVersion: current.version,
+				authorizedVersion: current.authorizedVersion,
+				leaseToken: lease.token,
+				leaseFence: lease.fence,
+			});
 			if (!deployment || typeof deployment.version !== 'string' || deployment.version !== build.releaseId || typeof deployment.deploymentId !== 'string' || !deployment.deploymentId) return { status: 'retry' };
 			const verification = await adapters.verifyDeployment({ deployment, expectedVersion: build.releaseId, entryUrl: authorizedSubmission.url });
 			if (!matchesVerifiedRelease(verification, { releaseId: build.releaseId, entryUrl: authorizedSubmission.url, contentHash })) return { status: 'retry' };
 			const publishedAt = verification.publishedAt;
-			const saved = await adapters.markPublished({ pageId: current.pageId, expectedVersion: current.version, version: current.version, url: authorizedSubmission.url, publishedAt });
+			const saved = await adapters.markPublished({ pageId: current.pageId, expectedVersion: current.version, authorizedVersion: current.authorizedVersion, leaseToken: lease.token, leaseFence: lease.fence, version: current.version, url: authorizedSubmission.url, publishedAt });
 			return saved === true ? { status: 'published', version: current.version, url: authorizedSubmission.url } : { status: 'retry' };
 		} finally {
-			try { await adapters.releaseReleaseLock({ key: lockKey }); } catch { /* Expiring lock is a recovery fallback. */ }
+			try { await adapters.releaseReleaseLock({ key: lockKey, leaseToken: lease.token, leaseFence: lease.fence }); } catch { /* Expiring lock is a recovery fallback. */ }
 		}
 	} catch {
 		// Do not return provider diagnostics, draft text, signatures, or credentials.

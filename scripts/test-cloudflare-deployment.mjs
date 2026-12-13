@@ -11,7 +11,7 @@ const current = {
   submission: {
     id: 'entry-1', status: 'Ready', version: 'v2', title: 'Catatan sintetis',
     content: 'Tulisan uji yang tidak memuat data pribadi.',
-    url: 'https://diary.example/entry/entry-1', excerpt: 'Tulisan uji.',
+    url: 'https://diary.example/entry/entry-1/', excerpt: 'Tulisan uji.',
     metadata: { publishedAt: '2026-12-13T00:00:00Z' }, settings: { title: 'Catatan Gita' },
   },
 };
@@ -28,17 +28,19 @@ function currentPublicHash() {
 function fakeAdapters(overrides = {}) {
   const calls = [];
   let deployedContentHash = null;
+  const source = structuredClone(current);
   return {
     calls,
     adapters: {
-      getCurrentSubmission: async (pageId) => { calls.push(['read', pageId]); return pageId === current.pageId ? structuredClone(current) : null; },
-      acquireReleaseLock: async ({ key }) => { calls.push(['lock', key]); return true; },
-      releaseReleaseLock: async ({ key }) => { calls.push(['unlock', key]); },
-      markPublishing: async ({ pageId, expectedVersion }) => { calls.push(['publishing', pageId, expectedVersion]); return true; },
+      getCurrentSubmission: async (pageId) => { calls.push(['read', pageId]); return pageId === source.pageId ? structuredClone(source) : null; },
+      publicOrigin: 'https://diary.example',
+      acquireReleaseLock: async ({ key }) => { calls.push(['lock', key]); return { token: 'synthetic-lease-token', fence: 1 }; },
+      releaseReleaseLock: async ({ key, leaseFence }) => { calls.push(['unlock', key, leaseFence]); },
+      markPublishing: async ({ pageId, expectedVersion, leaseFence }) => { calls.push(['publishing', pageId, expectedVersion, leaseFence]); source.status = 'Publishing'; return true; },
       getDeployedVersion: async () => null,
       buildRelease: async ({ authorizedSubmission, contentHash }) => { calls.push(['build', 'v2']); deployedContentHash = contentHash; return { releaseId: 'release-v2', contentHash, artifact: { synthetic: true }, entryUrl: authorizedSubmission.url }; },
-      deployRelease: async ({ artifact }) => { calls.push(['deploy', artifact.synthetic]); return { deploymentId: 'deploy-v2', url: 'https://deploy-v2.pages.dev', version: 'release-v2' }; },
-      verifyDeployment: async ({ deployment }) => ({ ready: true, version: deployment.version, contentHash: deployedContentHash, publishedAt: '2026-12-13T00:00:01.000Z', entryUrls: ['https://diary.example/entry/entry-1'] }),
+      deployRelease: async ({ artifact, pageId, expectedVersion, leaseFence }) => { calls.push(['deploy', artifact.synthetic, pageId, expectedVersion, leaseFence]); return { deploymentId: 'deploy-v2', url: 'https://deploy-v2.pages.dev', version: 'release-v2' }; },
+      verifyDeployment: async ({ deployment }) => ({ ready: true, version: deployment.version, contentHash: deployedContentHash, publishedAt: '2026-12-13T00:00:01.000Z', entryUrls: ['https://diary.example/entry/entry-1/'] }),
       markPublished: async (result) => { calls.push(['published', result.version, result.url]); return true; },
       writePrivateFeedback: async () => {},
       privateTerms: [],
@@ -59,8 +61,9 @@ test('Notion HMAC verifies raw bytes and rejects missing, malformed, or wrong si
 test('authorized Ready version passes the privacy gate and is published only after version and URL verification', async () => {
   const { adapters, calls } = fakeAdapters();
   const result = await handleNotionWebhook({ request: signedRequest(), verificationToken: token, adapters });
-  assert.deepEqual(result, { status: 'published', version: 'v2', url: 'https://diary.example/entry/entry-1' });
-  assert.deepEqual(calls.map(([name]) => name), ['read', 'lock', 'publishing', 'build', 'deploy', 'published', 'unlock']);
+  assert.deepEqual(result, { status: 'published', version: 'v2', url: 'https://diary.example/entry/entry-1/' });
+  assert.deepEqual(calls.map(([name]) => name), ['read', 'lock', 'publishing', 'build', 'read', 'read', 'deploy', 'published', 'unlock']);
+  assert.deepEqual(calls.find(([name]) => name === 'deploy').slice(2), [current.pageId, current.version, 1]);
 });
 
 test('invalid signature never reads Notion or starts release work', async () => {
@@ -102,12 +105,77 @@ test('a duplicate in-flight release is ignored before any state transition or de
   assert.deepEqual(calls.map(([name]) => name), ['read', 'lock-busy']);
 });
 
+test('failed private feedback write retries instead of reporting Needs Revision', async () => {
+  const leaked = 'Synthetic Private Name';
+  const { adapters, calls } = fakeAdapters({
+    getCurrentSubmission: async (pageId) => { calls.push(['read', pageId]); return { ...structuredClone(current), submission: { ...structuredClone(current.submission), content: `${leaked} private words` } }; },
+    privateTerms: [leaked],
+    writePrivateFeedback: async () => false,
+  });
+  const result = await handleNotionWebhook({ request: signedRequest(), verificationToken: token, adapters });
+  assert.deepEqual(result, { status: 'retry' });
+  assert.equal(calls.some(([name]) => name === 'deploy'), false);
+});
+
+test('source withdrawal or edit during build blocks promotion', async () => {
+  for (const mutate of [
+    (row) => { row.status = 'Withdrawn'; },
+    (row) => { row.version = 'v3'; row.authorizedVersion = 'v3'; },
+    (row) => { row.submission.content = 'Edited after Ready'; },
+  ]) {
+    let row = structuredClone(current);
+    const { adapters, calls } = fakeAdapters({
+      getCurrentSubmission: async (pageId) => { calls.push(['read', pageId]); return structuredClone(row); },
+      markPublishing: async () => { row.status = 'Publishing'; return true; },
+      buildRelease: async ({ authorizedSubmission, contentHash }) => {
+        calls.push(['build', 'v2']);
+        mutate(row);
+        return { releaseId: 'release-v2', contentHash, artifact: { synthetic: true }, entryUrl: authorizedSubmission.url };
+      },
+    });
+    const result = await handleNotionWebhook({ request: signedRequest(), verificationToken: token, adapters });
+    assert.deepEqual(result, { status: 'retry' });
+    assert.equal(calls.some(([name]) => name === 'deploy'), false);
+  }
+});
+
+test('a source edit between final validation and deploy fails the immediate pre-promotion reread', async () => {
+  let row = structuredClone(current);
+  let validations = 0;
+  const { adapters, calls } = fakeAdapters({
+    getCurrentSubmission: async (pageId) => { calls.push(['read', pageId]); return structuredClone(row); },
+    markPublishing: async () => { row.status = 'Publishing'; return true; },
+    validator: async () => {
+      if (++validations === 2) row.submission.content = 'Changed while release was being checked.';
+      return null;
+    },
+  });
+  const result = await handleNotionWebhook({ request: signedRequest(), verificationToken: token, adapters });
+  assert.deepEqual(result, { status: 'retry' });
+  assert.equal(calls.some(([name]) => name === 'deploy'), false);
+});
+
+test('only the trusted canonical permalink for the stable entry ID can be released', async () => {
+  for (const url of [
+    'https://evil.example/entry/entry-1/',
+    'https://diary.example/entry/another-entry/',
+    'https://diary.example/entry/entry-1/?draft=true',
+    'https://diary.example/entry/entry-1/#preview',
+  ]) {
+    let reads = 0;
+    const { adapters, calls } = fakeAdapters({ getCurrentSubmission: async (pageId) => ({ ...structuredClone(current), pageId, status: ++reads === 1 ? 'Ready' : 'Publishing', submission: { ...structuredClone(current.submission), url } }) });
+    const result = await handleNotionWebhook({ request: signedRequest(), verificationToken: token, adapters });
+    assert.deepEqual(result, { status: 'retry' });
+    assert.equal(calls.some(([name]) => name === 'deploy'), false);
+  }
+});
+
 test('privacy rejection returns only redacted feedback and performs no build/deploy', async () => {
   const leaked = 'Synthetic Private Name';
   const { adapters, calls } = fakeAdapters({
     getCurrentSubmission: async (pageId) => { calls.push(['read', pageId]); return { ...structuredClone(current), submission: { ...structuredClone(current.submission), content: `${leaked} private words` } }; },
     privateTerms: [leaked],
-    writePrivateFeedback: async (result) => calls.push(['feedback', result.status, result.feedback]),
+    writePrivateFeedback: async (result) => { calls.push(['feedback', result.status, result.feedback]); return true; },
   });
   const result = await handleNotionWebhook({ request: signedRequest(), verificationToken: token, adapters });
   assert.deepEqual(result, { status: 'needs-revision' });
@@ -144,7 +212,7 @@ test('failed build or upload preserves the last complete deployment', async () =
 
 test('deployment version or permanent URL mismatch cannot be reported Published', async () => {
   for (const verification of [
-    { ready: true, version: 'stale', entryUrls: ['https://diary.example/entry/entry-1'] },
+    { ready: true, version: 'stale', entryUrls: ['https://diary.example/entry/entry-1/'] },
     { ready: true, version: 'release-v2', entryUrls: ['https://diary.example/entry/other'] },
   ]) {
     const { adapters, calls } = fakeAdapters({ verifyDeployment: async () => ({ ...verification, contentHash: `sha256:${'0'.repeat(64)}`, publishedAt: '2026-12-13T00:00:01.000Z' }) });
@@ -156,7 +224,7 @@ test('deployment version or permanent URL mismatch cannot be reported Published'
 
 test('same authorized content already live recovers private confirmation without rebuilding', async () => {
   const contentHash = currentPublicHash();
-  const { adapters, calls } = fakeAdapters({ getDeployedVersion: async () => ({ contentHash, version: 'release-v2', entryUrl: current.submission.url, publishedAt: '2026-12-13T00:00:00.000Z' }), verifyDeployment: async ({ deployment }) => ({ ready: true, version: deployment.version, contentHash, publishedAt: '2026-12-13T00:00:00.000Z', entryUrls: ['https://diary.example/entry/entry-1'] }) });
+  const { adapters, calls } = fakeAdapters({ getDeployedVersion: async () => ({ contentHash, version: 'release-v2', entryUrl: current.submission.url, publishedAt: '2026-12-13T00:00:00.000Z' }), verifyDeployment: async ({ deployment }) => ({ ready: true, version: deployment.version, contentHash, publishedAt: '2026-12-13T00:00:00.000Z', entryUrls: ['https://diary.example/entry/entry-1/'] }) });
   const result = await handleNotionWebhook({ request: signedRequest(), verificationToken: token, adapters });
   assert.equal(result.status, 'published');
   assert.deepEqual(calls.map(([name]) => name), ['read', 'lock', 'publishing', 'published', 'unlock']);
