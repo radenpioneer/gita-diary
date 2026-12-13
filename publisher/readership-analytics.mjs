@@ -185,4 +185,3 @@ export async function createDailyReadershipReport({ now = new Date(), readAggreg
 	await writeReport(report);
 	return report;
 }
-

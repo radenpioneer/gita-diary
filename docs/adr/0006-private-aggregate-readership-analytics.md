@@ -25,4 +25,3 @@ The implementation seam calls the provider through injected transport and writes
 - [Cloudflare Analytics types](https://developers.cloudflare.com/analytics/types-of-analytics/) (product pricing/availability overview)
 - [Zone analytics](https://developers.cloudflare.com/analytics/account-and-zone-analytics/zone-analytics/) (page-view meaning and country view)
 - [Zone Analytics migration](https://developers.cloudflare.com/analytics/graphql-api/migration-guides/zone-analytics/) (`httpRequests1mGroups`, `sum.pageViews`, country map, uniqueness and plan-specific rollup availability)
-
