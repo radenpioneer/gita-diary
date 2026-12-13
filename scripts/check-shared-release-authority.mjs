@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { AwsClient } from 'aws4fetch';
 import { createReleaseControl } from '../publisher/release-control.mjs';
 import { buildPublicBundle, createReleaseReader } from '../publisher/release-reader.mjs';
+import { createReleaseHandoff } from '../publisher/release-handoff.mjs';
 import { releaseDecision } from '../publisher/release-decision.mjs';
 
 const env = process.env;
@@ -122,28 +123,41 @@ try {
   const after=await buildPublicBundle(new Map([
     ['/','Synthetic replacement'],['/rss.xml','<rss/>'],
   ]));
-  for(const [hash,bytes] of new Map([...before.objects,...after.objects])){
+  let artifactWrites=0;
+  const writeObject=async(hash,bytes)=>{
     const key='object-'+hash;
     touched.add(key);
+    artifactWrites++;
     const r=await request(key,{method:'PUT',headers:{'If-None-Match':'*'},body:bytes,aws:{allHeaders:true}});
-    assert.ok(r.ok,'R2 immutable artifact write failed ('+r.status+')');
-  }
+    assert.ok(r.ok||[409,412].includes(r.status),'R2 immutable artifact write failed ('+r.status+')');
+  };
+  const readObject=async(hash,limit)=>{
+    const r=await request('object-'+hash);
+    if(r.status===404)return null;
+    const length=r.headers.get('content-length');
+    assert.ok(r.ok&&/^[0-9]+$/.test(length??'')&&Number(length)<=limit,'R2 artifact read failed');
+    return new Uint8Array(await r.arrayBuffer());
+  };
+  for(const [hash,bytes] of before.objects)await writeObject(hash,bytes);
   const readerCtl=journal('reader',null,()=>first,before.digest);
-  const serve=createReleaseReader({
-    control:readerCtl,
-    async readObject(hash,limit){
-      const r=await request('object-'+hash);
-      if(r.status===404)return null;
-      const length=r.headers.get('content-length');
-      assert.ok(r.ok&&/^[0-9]+$/.test(length??'')&&Number(length)<=limit,'R2 artifact read failed');
-      return new Uint8Array(await r.arrayBuffer());
-    },
-  });
+  const serve=createReleaseReader({control:readerCtl,readObject});
+  const handoff=createReleaseHandoff({control:readerCtl,readObject,createObject:writeObject});
   const get=route=>serve(new Request('https://private-rehearsal.invalid'+route));
   assert.equal(await (await get('/entry/synthetic/')).text(),'Synthetic entry');
   assert.equal((await readerCtl.execute(cmd('approve',0,'approve-replacement',version,after.digest))).result,'committed');
   assert.equal(await (await get('/')).text(),'Synthetic baseline');
-  assert.equal((await readerCtl.execute(cmd('activate',1,'activate-replacement',version,after.digest))).result,'committed');
+  const activation=cmd('activate',1,'activate-replacement',version,after.digest);
+  const incomplete=new Map([[after.digest,after.objects.get(after.digest)]]);
+  assert.equal((await handoff.publish(activation,{digest:after.digest,objects:incomplete})).result,'bundle-unverified');
+  assert.equal(await (await get('/')).text(),'Synthetic baseline');
+  const delivered=await handoff.publish(activation,after);
+  assert.equal(delivered.result,'committed');
+  const writesAfterPublish=artifactWrites;
+  const restarted=createReleaseHandoff({control:journal('reader',null,()=>first,before.digest),readObject,createObject:writeObject});
+  assert.deepEqual(await restarted.publish(activation),delivered);
+  assert.equal(artifactWrites,writesAfterPublish);
+  assert.equal(delivered.receipt.time,first);
+  console.log('PROVIDER_PASS: private handoff rejected incomplete artifacts and reconciled the original receipt without a rewrite');
   assert.equal(await (await get('/')).text(),'Synthetic replacement');
   assert.equal((await get('/entry/synthetic/')).status,404);
   assert.equal(await (await get('/rss.xml')).text(),'<rss/>');

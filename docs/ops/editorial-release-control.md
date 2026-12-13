@@ -49,3 +49,20 @@ operator-only handoff through the existing private editorial connection, and
 define a safe journal rollover. Do not switch the public route to an empty
 or synthetic release. A request already in flight may finish on its earlier
 release, and previously downloaded copies cannot be recalled.
+
+### Private staging and recovery
+
+The private handoff consumes only a validated and packaged public snapshot
+and an exact already-approved activation command. It reads no drafts or
+source documents. It writes only objects referenced by the approved
+manifest, with create-if-absent semantics, verifies every stored byte,
+then submits the activation with the original generation to the same
+control. If revocation committed while the bundle was staged, activation
+still loses. A retry after commit can recover the original receipt without
+the source snapshot or a repeated object write. Keep active, pending, and
+in-flight staged objects out of storage lifecycle deletion until a safe
+retention procedure is in place.
+
+This is a private backend capability, not an authenticated transport from
+Notion. It must not be driven from public GitHub comments, issues, workflow
+inputs, or any other channel visible to blog visitors.
