@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { createDailyReadershipReport } from '../publisher/readership-analytics.mjs';
+import {
+	createCloudflareReadershipSource,
+	createDailyReadershipReport,
+	createNotionAnalyticsReportWriter,
+} from '../publisher/readership-analytics.mjs';
+import { createPilotWriter } from '../publisher/pilot-writes.mjs';
 
 const aggregate = {
 	dailyPageViews: 12,
@@ -70,4 +75,79 @@ for (let run = 0; run < 2; run += 1) {
 }
 assert.deepEqual(repeated[0], repeated[1]);
 assert.equal(writes.length, 1);
+
+const cloudflareRequests = [];
+const source = createCloudflareReadershipSource({
+	zoneTag: 'a'.repeat(32),
+	hostname: 'diary.example.test',
+	apiToken: 'synthetic-cloudflare-token',
+	request: async (url, options) => {
+		cloudflareRequests.push({ url, ...options, body: JSON.parse(options.body) });
+		return Response.json({ data: { viewer: { zones: [{ groups: [
+			{ sum: { pageViews: 4, countryMap: [{ requests: 4, clientCountryName: 'ID' }] } },
+			{ sum: { pageViews: 8, countryMap: [
+				{ requests: 2, clientCountryName: 'ID' }, { requests: 6, clientCountryName: 'SG' },
+			] } },
+		] }] } } });
+	},
+});
+const cloudAggregates = await source({ day: '2027-01-01' });
+assert.deepEqual(cloudAggregates, {
+	dailyPageViews: 12,
+	weeklyUniqueVisitors: null,
+	viewsPerEntry: null,
+	countries: { ID: 6, SG: 6 },
+});
+assert.equal(cloudflareRequests[0].url, 'https://api.cloudflare.com/client/v4/graphql');
+assert.equal(cloudflareRequests[0].headers.Authorization, 'Bearer synthetic-cloudflare-token');
+assert.deepEqual(cloudflareRequests[0].body.variables.filter, {
+	datetime_geq: '2026-12-31T17:00:00.000Z',
+	datetime_lt: '2027-01-01T17:00:00.000Z',
+	clientRequestHTTPHost: 'diary.example.test',
+	requestSource: 'eyeball',
+});
+assert.match(cloudflareRequests[0].body.query, /httpRequests1mGroups[\s\S]*pageViews/);
+assert.doesNotMatch(cloudflareRequests[0].body.query, /clientIP|clientRequestQuery|userAgent|clientRequestPath/);
+
+const unavailableSource = createCloudflareReadershipSource({
+	zoneTag: 'b'.repeat(32),
+	hostname: 'diary.example.test',
+	apiToken: 'synthetic-cloudflare-token',
+	request: async () => Response.json({ errors: [{ message: 'dataset unavailable' }] }),
+});
+const unavailableProviderReport = await createDailyReadershipReport({
+	now: atWibMorning,
+	readAggregates: unavailableSource,
+	writeReport: async () => {},
+});
+assert.deepEqual(unavailableProviderReport.metrics, {
+	dailyPageViews: null,
+	weeklyUniqueVisitors: null,
+	viewsPerEntry: null,
+	countries: null,
+});
+
+const notionCalls = [];
+const reportPage = '00000000-0000-4000-8000-000000000002';
+const allowlistedWriter = createPilotWriter({
+	feedback: { pageId: '00000000-0000-4000-8000-000000000001', token: 'synthetic-feedback-token' },
+	analytics: { pageId: reportPage, token: 'synthetic-analytics-token' },
+	request: async (url, options) => {
+		notionCalls.push({ url, ...options, body: JSON.parse(options.body) });
+		return new Response(null, { status: 200 });
+	},
+});
+const endToEnd = await createDailyReadershipReport({
+	now: atWibMorning,
+	readAggregates: source,
+	writeReport: createNotionAnalyticsReportWriter({ writer: allowlistedWriter, pageId: reportPage }),
+});
+assert.equal(endToEnd.metrics.dailyPageViews, 12);
+assert.equal(endToEnd.metrics.weeklyUniqueVisitors, null);
+assert.equal(notionCalls.length, 1);
+assert.equal(notionCalls[0].url, 'https://api.notion.com/v1/pages/' + reportPage);
+assert.deepEqual(Object.keys(notionCalls[0].body.properties).sort(), [
+	'Approximate Countries', 'Daily Page Views', 'Estimated Weekly Unique Visitors', 'Views per Entry',
+].sort());
+assert.equal(notionCalls[0].headers.Authorization, 'Bearer synthetic-analytics-token');
 console.log('Readership analytics report checks passed');

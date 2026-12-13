@@ -12,6 +12,104 @@ function shiftDay(day, amount) {
 	return new Date(Date.UTC(year, month - 1, date + amount)).toISOString().slice(0, 10);
 }
 
+const graphQlEndpoint = 'https://api.cloudflare.com/client/v4/graphql';
+const cloudflareQuery = `query DailyPageViews($zoneTag: string!, $filter: filter) {
+	viewer {
+		zones(filter: { zoneTag: $zoneTag }) {
+			groups: httpRequests1mGroups(limit: 5000, filter: $filter) {
+				dimensions { datetimeFiveMinutes }
+				sum {
+					pageViews
+					countryMap { requests clientCountryName }
+				}
+			}
+		}
+	}
+}`;
+
+function utcForWibMidnight(day) {
+	const [year, month, date] = day.split('-').map(Number);
+	return new Date(Date.UTC(year, month - 1, date) - 7 * 60 * 60 * 1000).toISOString();
+}
+
+function checkedCloudflareGroups(payload) {
+	const groups = payload?.data?.viewer?.zones?.[0]?.groups;
+	if (!Array.isArray(groups)) throw new Error('Cloudflare aggregate data unavailable');
+	if (groups.length >= 5000) throw new Error('Cloudflare aggregate result may be truncated');
+	return groups;
+}
+
+// Requests only zone aggregates. Raw events and IP fields are never requested.
+export function createCloudflareReadershipSource({ zoneTag, hostname, apiToken, request = globalThis.fetch }) {
+	const hostIsValid = typeof hostname === 'string' && /^[a-z0-9.-]+$/i.test(hostname) &&
+		!hostname.startsWith('.') && !hostname.endsWith('.') && !hostname.includes('..');
+	if (typeof zoneTag !== 'string' || !/^[a-f0-9]{32}$/i.test(zoneTag) || !hostIsValid ||
+		typeof apiToken !== 'string' || !apiToken || /\s/.test(apiToken) ||
+		typeof request !== 'function') {
+		throw new Error('Invalid Cloudflare analytics source configuration');
+	}
+	return async ({ day }) => {
+		const start = utcForWibMidnight(day);
+		const end = utcForWibMidnight(shiftDay(day, 1));
+		const response = await request(graphQlEndpoint, {
+			method: 'POST',
+			redirect: 'error',
+			signal: AbortSignal.timeout(10000),
+			headers: {
+				Authorization: `Bearer ${apiToken}`,
+				Accept: 'application/json',
+				'Content-Type': 'application/json',
+			},
+			body: JSON.stringify({
+				query: cloudflareQuery,
+				variables: {
+					zoneTag,
+					filter: {
+						datetime_geq: start,
+						datetime_lt: end,
+						clientRequestHTTPHost: hostname,
+						requestSource: 'eyeball',
+					},
+				},
+			}),
+		}).catch(() => { throw new Error('Cloudflare aggregate request could not be verified'); });
+		if (!response.ok) throw new Error(`Cloudflare aggregate request failed (HTTP ${response.status})`);
+		const payload = await response.json().catch(() => { throw new Error('Cloudflare aggregate response was invalid'); });
+		if (payload?.errors?.length) throw new Error('Cloudflare aggregate query failed');
+		let dailyPageViews = 0;
+		const countries = {};
+		for (const group of checkedCloudflareGroups(payload)) {
+			const pageViews = group?.sum?.pageViews;
+			const countryRows = group?.sum?.countryMap;
+			if (!Number.isSafeInteger(pageViews) || pageViews < 0 || !Array.isArray(countryRows)) {
+				throw new Error('Cloudflare aggregate response was invalid');
+			}
+			dailyPageViews += pageViews;
+			for (const row of countryRows) {
+				if (!Number.isSafeInteger(row?.requests) || row.requests < 0) throw new Error('Cloudflare aggregate response was invalid');
+				if (typeof row.clientCountryName === 'string' && /^[A-Z]{2}$/.test(row.clientCountryName)) {
+					countries[row.clientCountryName] = (countries[row.clientCountryName] ?? 0) + row.requests;
+				}
+			}
+		}
+		// This rollup has exact daily pageViews. It does not expose verified per-entry views or a
+		// globally distinct seven-day visitor count through this query.
+		const topCountries = Object.fromEntries(Object.entries(countries)
+			.sort(([countryA, countA], [countryB, countB]) => countB - countA || countryA.localeCompare(countryB))
+			.slice(0, 20));
+		return { dailyPageViews, weeklyUniqueVisitors: null, viewsPerEntry: null, countries: topCountries };
+	};
+}
+
+// Adapt the report object to the existing exact-field allowlisted pilot writer.
+export function createNotionAnalyticsReportWriter({ writer, pageId }) {
+	if (!writer || typeof writer.write !== 'function' || typeof pageId !== 'string' ||
+		!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(pageId)) {
+		throw new Error('Invalid private analytics report writer');
+	}
+	return (report) => writer.write({ kind: 'analytics', pageId, values: report.metrics });
+}
+
 function validCount(value) {
 	return Number.isSafeInteger(value) && value >= 0;
 }
@@ -64,7 +162,7 @@ export async function createDailyReadershipReport({ now = new Date(), readAggreg
 			dailyPageViews: metrics.dailyPageViews === null ? 'Tidak tersedia' : 'Tampilan halaman (agregat)',
 			weeklyUniqueVisitors: metrics.weeklyUniqueVisitors === null ? 'Tidak tersedia' : 'Perkiraan pengunjung unik (agregat)',
 			viewsPerEntry: metrics.viewsPerEntry === null ? 'Tidak tersedia' : 'Tampilan per entri (agregat)',
-			countries: metrics.countries === null ? 'Tidak tersedia' : 'Perkiraan negara (agregat)',
+			countries: metrics.countries === null ? 'Tidak tersedia' : '20 asal negara teratas (berdasarkan request)',
 		},
 	};
 	await writeReport(report);
