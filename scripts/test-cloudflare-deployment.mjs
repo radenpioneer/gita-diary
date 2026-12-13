@@ -238,3 +238,19 @@ test('adapter failures and malformed webhook payloads return safe retry or rejec
   const bad = signedRequest('{not json');
   assert.deepEqual(await handleNotionWebhook({ request: bad, verificationToken: token, adapters: fakeAdapters().adapters }), { status: 'rejected', reason: 'invalid-event' });
 });
+
+
+test('oversized streamed input without a declared length is rejected before a source read', async () => {
+  let cancelled = false;
+  const body = new ReadableStream({
+    pull(controller) { controller.enqueue(new Uint8Array(32 * 1024)); },
+    cancel() { cancelled = true; },
+  });
+  const { adapters, calls } = fakeAdapters();
+  const request = new Request('https://publisher.example/webhook', {
+    method: 'POST', body, duplex: 'half', headers: { 'x-notion-signature': 'sha256=' + '0'.repeat(64) },
+  });
+  assert.deepEqual(await handleNotionWebhook({ request, verificationToken: token, adapters }), { status: 'rejected', reason: 'invalid-event' });
+  assert.equal(cancelled, true);
+  assert.deepEqual(calls, []);
+});
