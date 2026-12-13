@@ -1,0 +1,39 @@
+---
+interface Props { identity: typeof import('../lib/site-identity.mjs').DEFAULT_SITE_IDENTITY }
+const { identity } = Astro.props;
+---
+
+<header class="site-identity">
+  <div class="brand-row">
+    <span class={`gita-dot dot-${identity.dotAppearance}`} aria-hidden="true"></span>
+    <div class="brand-copy">
+      <a class="site-title" href="/">{identity.title}</a>
+      {identity.tagline && <p class="tagline">{identity.tagline}</p>}
+    </div>
+  </div>
+  {identity.headerNote && <p class="header-note">{identity.headerNote}</p>}
+  <nav class="site-nav" aria-label="Navigasi utama">
+    <a href="/">{identity.interfaceCopy.home}</a>
+    <a href="/archive/">{identity.interfaceCopy.archive}</a>
+    <a href="/about/">{identity.interfaceCopy.about}</a>
+  </nav>
+</header>
+
+<style>
+  .site-identity { max-width: 58rem; margin: 0 auto; padding: 1.15rem 1rem 0; }
+  .brand-row { display: flex; align-items: center; gap: .72rem; min-height: 2.3rem; }
+  .gita-dot { flex: 0 0 auto; display: inline-block; width: .68rem; height: .68rem; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 .18rem color-mix(in srgb, var(--accent) 16%, transparent); animation: breathe 4s ease-in-out infinite; }
+  .dot-spark { border: 2px solid var(--accent); background: transparent; box-shadow: none; }
+  .dot-quiet { animation: none; box-shadow: none; }
+  .brand-copy { min-width: 0; }
+  .site-title { color: inherit; font-size: 1.12rem; font-weight: 700; letter-spacing: -.025em; text-decoration: none; }
+  .site-title:hover { color: var(--accent); }
+  .tagline, .header-note { color: var(--muted); font: .82rem/1.5 system-ui, sans-serif; margin: .1rem 0 0; }
+  .header-note { padding: .45rem 0 .65rem; }
+  .site-nav { position: relative; isolation: isolate; display: flex; align-items: center; gap: 1rem; margin: .75rem 0 0; padding: .58rem .8rem; color: var(--nav-ink); font: 700 .78rem/1.4 system-ui, sans-serif; }
+  .site-nav::before { position: absolute; z-index: -1; inset: 0 auto 0 50%; width: 100vw; background: var(--site-accent, var(--accent)); content: ""; transform: translateX(-50%); }
+  .site-nav a { text-decoration: none; }
+  .site-nav a:hover, .site-nav a:focus-visible { text-decoration: underline; }
+  @keyframes breathe { 0%, 100% { transform: scale(1); opacity: .86; } 50% { transform: scale(.86); opacity: .65; } }
+  @media (prefers-reduced-motion: reduce) { .gita-dot { animation: none; } }
+</style>

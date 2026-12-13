@@ -1,9 +1,12 @@
+import { validateSiteIdentity } from '../src/lib/site-identity.mjs';
+
 const FEEDBACK = Object.freeze({
 	privateIdentity: 'Periksa kembali naskah: ada nama atau identitas pribadi yang perlu disamarkan.',
 	privateDetails: 'Periksa kembali naskah: ada informasi pribadi atau rahasia yang perlu dihapus atau disamarkan.',
 	unsafeMarkup: 'Periksa kembali naskah: format aktif atau markup tidak diizinkan.',
 	invalidLink: 'Periksa kembali naskah: tautan tidak valid atau tidak aman.',
 	settingsMarkup: 'Periksa kembali pengaturan: format aktif atau markup tidak diizinkan.',
+	invalidSettings: 'Periksa kembali pengaturan situs sebelum menandainya Ready.',
 	metadataPrivacy: 'Periksa kembali metadata: ada informasi pribadi yang perlu disamarkan.',
 	staleVersion: 'Versi naskah berubah setelah izin publikasi. Periksa kembali, lalu tandai Ready lagi.',
 	invalidBody: 'Periksa kembali naskah: isi harus berupa teks dan tidak boleh kosong.',
@@ -11,7 +14,10 @@ const FEEDBACK = Object.freeze({
 	unsupportedFields: 'Pengiriman ditahan karena ada data yang belum didukung untuk publikasi.',
 });
 
-const SETTINGS_KEYS = new Set(['title', 'tagline', 'accentColor', 'favicon', 'dotAppearance', 'headerNote', 'footerNote']);
+const SETTINGS_KEYS = new Set([
+	'title', 'tagline', 'accentColor', 'favicon', 'dotAppearance',
+	'headerNote', 'footerNote', 'interfaceCopy', 'about',
+]);
 
 const ACTIVE_MARKUP = /<\/?[a-z][^>]*>|<!--[\s\S]*?-->|\]\(\s*(?:javascript|data|vbscript):/i;
 const PRIVATE_DETAIL = /\b(?:confidential|rahasia|private exchange|percakapan pribadi|rekening|password|kata sandi|nomor kartu|alamat rumah|gaji|utang|pinjaman|omzet|laba|invoice)\b|(?:Rp|IDR|USD|\$)\s?\d[\d.,]*/i;
@@ -23,6 +29,13 @@ function safeJson(value) {
 
 function isPlainObject(value) {
 	return value !== null && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+
+function stringValues(value) {
+	if (typeof value === 'string') return [value];
+	if (Array.isArray(value)) return value.flatMap(stringValues);
+	if (isPlainObject(value)) return Object.values(value).flatMap(stringValues);
+	return [];
 }
 
 function linkIsSafe(value) {
@@ -43,17 +56,16 @@ function validateSubmission(submission, privateTerms) {
 		if (ACTIVE_MARKUP.test(value)) return { code: 'unsafeMarkup', field };
 	}
 	if (!linkIsSafe(submission.url)) return { code: 'invalidLink', field: 'url' };
-	if (!isPlainObject(submission.settings) || Object.keys(submission.settings).some((key) => !SETTINGS_KEYS.has(key)) || Object.values(submission.settings).some((value) => typeof value !== 'string')) return { code: 'unsupportedFields', field: 'settings' };
-	if (!/^#[\da-f]{6}$/i.test(submission.settings.accentColor ?? '#000000')) return { code: 'unsupportedFields', field: 'settings' };
-	if (submission.settings.favicon != null && !((submission.settings.favicon.startsWith('/') && !submission.settings.favicon.startsWith('//') && !submission.settings.favicon.includes('\\') && !submission.settings.favicon.split('/').includes('..')) || linkIsSafe(submission.settings.favicon))) return { code: 'invalidLink', field: 'settings' };
+	if (!isPlainObject(submission.settings) || Object.keys(submission.settings).some((key) => !SETTINGS_KEYS.has(key))) return { code: 'unsupportedFields', field: 'settings' };
+	if (ACTIVE_MARKUP.test(safeJson(submission.settings))) return { code: 'settingsMarkup', field: 'settings' };
+	const siteIdentity = validateSiteIdentity(submission.settings);
+	if (!siteIdentity.valid) return { code: 'invalidSettings', field: 'settings' };
 	if (!isPlainObject(submission.metadata) || Object.keys(submission.metadata).some((key) => key !== 'publishedAt') || typeof submission.metadata.publishedAt !== 'string' || Number.isNaN(Date.parse(submission.metadata.publishedAt)) || new Date(submission.metadata.publishedAt).toISOString().replace('.000Z', 'Z') !== submission.metadata.publishedAt) return { code: 'unsupportedFields', field: 'metadata' };
-	const settings = safeJson(submission.settings);
-	if (ACTIVE_MARKUP.test(settings)) return { code: 'settingsMarkup', field: 'settings' };
 	const metadata = safeJson(submission.metadata);
 	if (ACTIVE_MARKUP.test(metadata)) return { code: 'unsafeMarkup', field: 'metadata' };
 	let decodedUrl;
 	try { decodedUrl = decodeURIComponent(submission.url); } catch { return { code: 'invalidLink', field: 'url' }; }
-	const allFields = [submission.title, submission.content, submission.excerpt, submission.preview, decodedUrl, ...Object.values(submission.settings)].filter((value) => typeof value === 'string').join('\n');
+	const allFields = [submission.title, submission.content, submission.excerpt, submission.preview, decodedUrl, ...stringValues(submission.settings)].filter((value) => typeof value === 'string').join('\n');
 	if (privateTerms.some((term) => typeof term === 'string' && term.trim() && allFields.toLocaleLowerCase().includes(term.trim().toLocaleLowerCase()))) return { code: 'privateIdentity', field: 'text' };
 	if (PRIVATE_DETAIL.test(allFields)) return { code: 'privateDetails', field: 'text' };
 	if (EMAIL_OR_PHONE.test(allFields)) return { code: 'privateIdentity', field: 'text' };

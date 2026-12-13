@@ -1,34 +1,45 @@
 ---
 import { isPublicBuild } from '../lib/entries';
-const { title = 'Catatan', description = 'Catatan Gita.' } = Astro.props;
+import SiteIdentityHeader from '../components/SiteIdentityHeader.astro';
+import { getApprovedSiteIdentity, getDarkAccentColor, getNavForeground } from '../lib/site-identity.mjs';
+
+const { title = 'Catatan', description } = Astro.props;
 const publicBuild = isPublicBuild();
 const canonical = publicBuild && Astro.site ? new URL(Astro.url.pathname, Astro.site).href : undefined;
+const identity = getApprovedSiteIdentity();
+const identityStyle = `--site-accent:${identity.accentColor};--site-accent-dark:${getDarkAccentColor(identity.accentColor)};--nav-ink:${getNavForeground(identity.accentColor)}`;
+const documentTitle = title === identity.title ? identity.title : `${title} — ${identity.title}`;
+const metadataDescription = description || identity.tagline || identity.about.slice(0, 160);
 ---
 <!doctype html>
-<html lang="id">
+<html lang="id" style={identityStyle}>
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
-		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+		<link rel="icon" type="image/svg+xml" href={identity.favicon} />
 		<link rel="icon" href="/favicon.ico" />
 		<meta name="generator" content={Astro.generator} />
 		<meta name="robots" content={publicBuild ? 'index,follow' : 'noindex,nofollow'} />
-		<meta name="description" content={description} />
+		<meta name="description" content={metadataDescription} />
 		{canonical && <link rel="canonical" href={canonical} />}
 		{publicBuild && canonical && <>
-			<link rel="alternate" type="application/rss+xml" title="RSS Catatan" href={new URL('/rss.xml', Astro.site).href} />
+			<link rel="alternate" type="application/rss+xml" title={`RSS ${identity.title}`} href={new URL('/rss.xml', Astro.site).href} />
 			<meta property="og:type" content="article" />
-			<meta property="og:title" content={title} />
-			<meta property="og:description" content={description} />
+			<meta property="og:title" content={documentTitle} />
+			<meta property="og:description" content={metadataDescription} />
 			<meta property="og:url" content={canonical} />
 			<meta name="twitter:card" content="summary" />
-			<meta name="twitter:title" content={title} />
-			<meta name="twitter:description" content={description} />
+			<meta name="twitter:title" content={documentTitle} />
+			<meta name="twitter:description" content={metadataDescription} />
 		</>}
-		<title>{title}</title>
+		<title>{documentTitle}</title>
 	</head>
 	<body>
+		<SiteIdentityHeader identity={identity} />
 		<slot />
+		<footer class="site-footer">
+			{identity.footerNote && <p>{identity.footerNote}</p>}
+		</footer>
 	</body>
 </html>
 
@@ -42,13 +53,15 @@ const canonical = publicBuild && Astro.site ? new URL(Astro.url.pathname, Astro.
 		color: var(--ink);
 		font-family: Georgia, 'Times New Roman', serif;
 	}
-	:global(:root) { color-scheme: light dark; --paper: #f7f3e9; --ink: #25231f; --muted: #716b60; --line: #dfd8ca; --accent: #8a4938; }
+	:global(:root) { color-scheme: light dark; --paper: #f7f3e9; --ink: #25231f; --muted: #716b60; --line: #dfd8ca; --accent: var(--site-accent, #8a4938); }
 	:global(*) { box-sizing: border-box; }
 	:global(body) { margin: 0; min-width: 20rem; min-height: 100vh; }
 	:global(a) { color: inherit; }
 	:global(:focus-visible) { outline: 3px solid var(--accent); outline-offset: 3px; }
+	.site-footer { max-width: 58rem; margin: 0 auto; padding: 0 1rem 2rem; color: var(--muted); font: .78rem/1.6 system-ui, sans-serif; }
+	.site-footer p { margin: 0; }
 	@media (prefers-color-scheme: dark) {
-		:global(:root) { --paper: #1f211f; --ink: #eee9df; --muted: #b3ac9f; --line: #444640; --accent: #e1a18e; }
+		:global(:root) { --paper: #1f211f; --ink: #eee9df; --muted: #b3ac9f; --line: #444640; --accent: var(--site-accent-dark, #e1a18e); }
 	}
 	@media (prefers-reduced-motion: reduce) {
 		:global(*), :global(*::before), :global(*::after) { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }

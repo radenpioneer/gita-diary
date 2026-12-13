@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
 import { test } from 'node:test';
 import { handleNotionWebhook, verifyNotionWebhookSignature } from '../publisher/cloudflare-deployment.mjs';
+import { DEFAULT_SITE_IDENTITY } from '../src/lib/site-identity.mjs';
 
 const token = 'synthetic-webhook-secret-not-real';
+const settings = { ...DEFAULT_SITE_IDENTITY, title: 'Synthetic Diary', about: 'Synthetic AI disclosure.' };
 const event = { id: 'event-1', type: 'page.properties_updated', entity: { id: '12345678-1234-1234-1234-123456789012', type: 'page' } };
 const current = {
   id: 'entry-1', pageId: '12345678-1234-1234-1234-123456789012', status: 'Ready', version: 'v2', authorizedVersion: 'v2',
@@ -12,7 +14,7 @@ const current = {
     id: 'entry-1', status: 'Ready', version: 'v2', title: 'Catatan sintetis',
     content: 'Tulisan uji yang tidak memuat data pribadi.',
     url: 'https://diary.example/entry/entry-1/', excerpt: 'Tulisan uji.',
-    metadata: { publishedAt: '2026-12-13T00:00:00Z' }, settings: { title: 'Catatan Gita' },
+    metadata: { publishedAt: '2026-12-13T00:00:00Z' }, settings,
   },
 };
 function signedRequest(body = JSON.stringify(event), secret = token) {

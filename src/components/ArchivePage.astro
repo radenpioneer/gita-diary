@@ -1,17 +1,18 @@
 ---
 import { archivePath, type ArchiveDay, type ArchiveMonth, type ArchiveYear } from '../lib/reading-archive';
 import { formatWibDate, getEntryLabel } from '../lib/entries';
+import { getApprovedSiteIdentity } from '../lib/site-identity.mjs';
 
 type Props = { title: string; years: ArchiveYear[]; year?: ArchiveYear; month?: ArchiveMonth; day?: ArchiveDay };
 const { title, years, year, month, day } = Astro.props;
+const identity = getApprovedSiteIdentity();
 const visibleDays = day ? [day] : month ? month.days : year ? year.months.flatMap((item) => item.days) : [];
 function monthForDay(key: string): string { return key.split('-')[1] ?? ''; }
 ---
 
 <main class="archive">
-	<nav aria-label="Navigasi utama"><a href="/">Catatan</a><span aria-hidden="true"> / </span><a href="/archive/">Arsip</a></nav>
-	<header><h1>{title}</h1><p>Jelajahi tulisan berdasarkan tanggal terbit.</p></header>
-	{years.length === 0 ? <p class="empty">Belum ada tulisan untuk diarsipkan.</p> : (
+	<header><h1>{title}</h1><p>{identity.interfaceCopy.archiveDescription}</p></header>
+	{years.length === 0 ? <p class="empty">{identity.interfaceCopy.emptyArchive}</p> : (
 		<div class="archive-layout">
 			<aside aria-label="Navigasi arsip tanggal">
 				{years.map((item) => (
@@ -49,7 +50,6 @@ function monthForDay(key: string): string { return key.split('-')[1] ?? ''; }
 
 <style>
 	.archive { max-width: 64rem; margin: 0 auto; padding: 1.25rem 1rem 4rem; }
-	nav { border-bottom: 1px solid var(--line); padding: .4rem 0 1rem; margin-bottom: 2rem; color: var(--accent); font: 600 .9rem/1.4 system-ui, sans-serif; }
 	header { margin-bottom: 2rem; }
 	h1 { font-size: clamp(2rem, 6vw, 3rem); margin: 0 0 .5rem; letter-spacing: -.035em; }
 	header p, time { color: var(--muted); font: .9rem/1.5 system-ui, sans-serif; }
