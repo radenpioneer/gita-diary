@@ -20,6 +20,12 @@ The injected adapters are intentional: this ticket proves the security and state
 
 Release evidence is trusted only after the deployment adapter has checked the active deployment and fetched its immutable release manifest and public permalink, as described above. The selector does not call Notion or Cloudflare and does not deploy. Its synthetic tests prove selection behavior only; production integration and account-level verification remain disabled.
 
+## Withdrawals (ticket 13)
+
+`publisher/entry-withdrawal.mjs` stages a withdrawal after correction selection, so a tombstone removes the current version and every old or revised version sharing the stable entry ID. It requires a complete source snapshot whose canonical original-entry row is explicitly `Withdrawn` and whose current source version equals the separately stored authorization version. The completeness receipt must identify the read, report at least one page read, confirm no more cursor remains, validate every submission identity, and match the number of returned submissions. Missing rows, partial reads, and outages never create tombstones. Acquire a fresh release fence greater than the active manifest fence; stale-fence attempts preserve the active archive. The staged output appends a permanent tombstone to the release manifest. Persist that manifest only after the complete deployment is independently verified. Future release selection must apply active tombstones even when delayed `Ready`/`Published` events or old revisions reappear; tombstones are not cleared by source absence or ordinary content events. The selector only reads input snapshots and does not delete or edit Notion history.
+
+After promotion, the static output must omit the withdrawn permalink and all references to it in entry navigation, indexes, date archives, feeds, sitemap, and generated previews. Copies already distributed by third parties may remain outside the site.
+
 ## Limits and operational notes
 
 Privacy scans are heuristic and cannot guarantee anonymity; the existing release gate documents this. A technical outage must return retry, not Needs Revision. The last known-good deployment remains readable while a build or upload fails. A Cloudflare Workers deployment can take time to reach all edge locations, so provider deployment state plus a version/hash check at the permanent URL is the confirmation boundary; do not describe it as globally propagated instantly.
