@@ -41,6 +41,7 @@ jobs:
       - run: npm ci
       - run: node --test scripts/test-*.mjs
       - run: npm run test:discoverability
+      - run: node --test scripts/test-release-decision.mjs
       - run: npm run test:withdrawal-build
   publish-code:
     needs: verify
