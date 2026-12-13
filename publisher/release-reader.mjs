@@ -68,15 +68,26 @@ function decodeManifest(bytes) {
 	return routes;
 }
 
-export function createReleaseReader({control,readObject}) {
-	async function verifiedObject(digest,limit) {
-		if (!validHash(digest)) throw Error('Missing verified object identity');
-		const stored = await readObject(digest,limit);
-		if (!validBytes(stored,limit)) throw Error('Unavailable verified object');
-		const bytes = Uint8Array.from(stored);
-		if (await sha256(bytes) !== digest) throw Error('Invalid verified object');
-		return bytes;
+async function verifiedObject(readObject,digest,limit) {
+	if (!validHash(digest)) throw Error('Missing verified object identity');
+	const stored = await readObject(digest,limit);
+	if (!validBytes(stored,limit)) throw Error('Unavailable verified object');
+	const bytes = Uint8Array.from(stored);
+	if (await sha256(bytes) !== digest) throw Error('Invalid verified object');
+	return bytes;
+}
+
+// Yield only bytes referenced by a verified manifest; never copy unrelated objects.
+export async function* verifiedBundleObjects(readObject,digest) {
+	const manifest = await verifiedObject(readObject,digest,maxManifestBytes);
+	const routes = decodeManifest(manifest);
+	for (const key of new Set(routes.values())) {
+		yield [key,await verifiedObject(readObject,key,maxBodyBytes)];
 	}
+	yield [digest,manifest];
+}
+
+export function createReleaseReader({control,readObject}) {
 	return async request => {
 		const head = request.method === 'HEAD';
 		const respond = (body,status,type,headers={}) => new Response(head ? null : body,{
@@ -91,10 +102,10 @@ export function createReleaseReader({control,readObject}) {
 		if (!type) return respond('Halaman tidak ditemukan.',404,plain);
 		try {
 			const state = await control.status();
-			const routes = decodeManifest(await verifiedObject(state.active.bundle,maxManifestBytes));
+			const routes = decodeManifest(await verifiedObject(readObject,state.active.bundle,maxManifestBytes));
 			const key = routes.get(path);
 			if (!key) return respond('Halaman tidak ditemukan.',404,plain);
-			return respond(await verifiedObject(key,maxBodyBytes),path==='/404.html'?404:200,type);
+			return respond(await verifiedObject(readObject,key,maxBodyBytes),path==='/404.html'?404:200,type);
 		} catch {
 			return respond('Situs sedang tidak tersedia. Coba lagi nanti.',503,plain);
 		}

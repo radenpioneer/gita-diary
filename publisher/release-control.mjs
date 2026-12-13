@@ -54,18 +54,26 @@ export function createReleaseControl({store, baseline, now=()=>new Date().toISOS
       versions.set(command.version,command.action);
     }
   }
+  function replay(view,command) {
+    const r=view.operations.get(command.id);
+    if(!r)return null;
+    if(!sameCommand(r.command,command))return {result:'request-id-conflict',state:view.state};
+    return {result:'committed',receipt:r,state:view.state};
+  }
   return {
     status:async()=> (await scan()).state,
+    async inspect(input) {
+      const command=clean(input);
+      const view=await scan();
+      const recorded=replay(view,command);
+      if(recorded)return recorded;
+      const trial=next(view.state,view.versions,command,'');
+      return {result:typeof trial==='string' ? trial : 'eligible',state:view.state};
+    },
     async execute(input) {
       const command=clean(input);
       let view=await scan();
-      const replay=()=>{
-        const r=view.operations.get(command.id);
-        if(!r)return null;
-        if(!sameCommand(r.command,command))return {result:'request-id-conflict',state:view.state};
-        return {result:'committed',receipt:r,state:view.state};
-      };
-      const existing=replay();
+      const existing=replay(view,command);
       if(existing)return existing;
       const time=now();
       if(!canonicalDate(time))throw Error('Invalid release clock');
@@ -74,7 +82,7 @@ export function createReleaseControl({store, baseline, now=()=>new Date().toISOS
       const slot=target.generation;
       try { await store.createIfAbsent(slot,{slot,command,time}); } catch { /* response may have been lost after commit */ }
       view=await scan();
-      return replay() ?? {result:view.state.generation >= slot ? 'stale-view' : 'unconfirmed',state:view.state};
+      return replay(view,command) ?? {result:view.state.generation >= slot ? 'stale-view' : 'unconfirmed',state:view.state};
     },
   };
 }
