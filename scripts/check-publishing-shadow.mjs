@@ -12,7 +12,7 @@ const first = 'Uji versi publikasi · fixture sintetis';
 const content = 'Paragraf sintetis untuk pemeriksaan penerbitan. Versi ini hanya digunakan di kotak uji privat.\n\nTidak ada nama, kenangan, atau catatan asli di dalamnya.';
 const hash = value => createHash('sha256').update(value).digest('hex');
 const expected = hash(JSON.stringify([first, content]));
-let step = 'configuration';
+let step = 'configuration', diagnosticStatus;
 const touched = [];
 let scratch, out, r2, pathOf;
 try {
@@ -24,14 +24,15 @@ try {
 	const keyPrefix = `diary/shadow-rehearsal/${env.GITHUB_RUN_ID}/${env.GITHUB_RUN_ATTEMPT}/`;
 	const base = `https://${env.CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com/${env.DIARY_R2_BUCKET}/`;
 	pathOf = key => {
-		if(!['entry.html','feed.xml','state.json'].includes(key))throw Error('shadow key forbidden');
+		if(!['entry.html','feed.xml','state.json','state-next.json'].includes(key))throw Error('shadow key forbidden');
 		return base+keyPrefix+key;
 	};
 	r2 = new AwsClient({accessKeyId:env.DIARY_R2_ACCESS_KEY,secretAccessKey:env.DIARY_R2_SECRET_KEY,service:'s3',region:'auto'});
 	const get = name => r2.fetch(pathOf(name), {redirect:'error',signal:AbortSignal.timeout(10_000)});
 	async function put(name,body,conditions) {
-		const r=await r2.fetch(pathOf(name),{method:'PUT',headers:conditions,body,redirect:'error',signal:AbortSignal.timeout(10_000)});
+		const r=await r2.fetch(pathOf(name),{method:'PUT',headers:conditions,body,redirect:'error',aws:{allHeaders:true},signal:AbortSignal.timeout(10_000)});
 		if(r.ok && !touched.includes(name))touched.push(name);
+		diagnosticStatus=r.status;
 		return r;
 	}
 	step='private-static-build';
@@ -49,22 +50,30 @@ try {
 		const observed=await get(name);
 		if(!observed.ok||hash(Buffer.from(await observed.arrayBuffer()))!==hash(bytes))throw Error('actual artifact mismatch');
 	}
-	step='stale-promotion-fence';
+	step='create-initial-shadow-state';
 	const start={approvedVersion:env.DIARY_SHADOW_READY_VERSION,active:'previous',sequence:1};
-	if(!(await put('state.json',JSON.stringify(start),{'If-None-Match':'*','Content-Type':'application/json'})).ok)throw Error('state create failed');
+	const revise={...start,approvedVersion:null,sequence:2};
+	const headers={'If-None-Match':'*','Content-Type':'application/json'};
+	if(!(await put('state.json',JSON.stringify(start),headers)).ok)throw Error('state create failed');
+	step='r2-initial-state-readback';
 	const old=await get('state.json');
-	const oldTag=old.headers.get('etag');
-	if(!old.ok||!/^"[a-f0-9]+"$/i.test(oldTag??'')||(await old.json()).active!=='previous')throw Error('state read failed');
-	const revised={...start,approvedVersion:null,sequence:2};
-	if(!(await put('state.json',JSON.stringify(revised),{'If-Match':oldTag,'Content-Type':'application/json'})).ok)throw Error('revocation failed');
-	const stale=await put('state.json',JSON.stringify({...start,active:'unapproved',sequence:2}),{'If-Match':oldTag,'Content-Type':'application/json'});
-	if(![409,412].includes(stale.status))throw Error('stale pointer write accepted');
-	const state=await get('state.json');
-	const current=state.ok ? await state.json() : null;
-	if(current?.active!=='previous'||current.approvedVersion!==null||current.sequence!==2)throw Error('previous release was not preserved');
-	console.log('Private publishing rehearsal: exact-artifacts-stale-promotion-blocked');
+	diagnosticStatus=old.status;
+	const initial=old.ok ? await old.json() : null;
+	if(initial?.active!=='previous'||initial.sequence!==1||initial.approvedVersion!==start.approvedVersion)throw Error('state read failed');
+	// Competing operations claim the same next generation; neither can overwrite it.
+	step='create-revocation-generation';
+	if(!(await put('state-next.json',JSON.stringify(revise),headers)).ok)throw Error('revoke failed');
+	step='reject-stale-generation';
+	const stale=await put('state-next.json',JSON.stringify({...start,active:'unapproved',sequence:2}),headers);
+	if(![409,412].includes(stale.status))throw Error('stale generation not safely rejected');
+	step='final-shadow-state-readback';
+	const [prior, next]=await Promise.all([get('state.json'),get('state-next.json')]);
+	diagnosticStatus=next.status;
+	const p=prior.ok?await prior.json():null, n=next.ok?await next.json():null;
+	if(p?.active!=='previous'||p.sequence!==1||n?.active!=='previous'||n.approvedVersion!==null||n.sequence!==2)throw Error('previous release was not preserved');
+	console.log('Private publishing rehearsal: exact-artifacts-stale-generation-blocked');
 } catch {
-	console.error('Private publishing rehearsal stopped at '+step);
+	console.error('Private publishing rehearsal stopped at '+step+(Number.isInteger(diagnosticStatus)?' (HTTP '+diagnosticStatus+')':''));
 	process.exitCode=1;
 } finally {
 	for(const name of touched.reverse()){
