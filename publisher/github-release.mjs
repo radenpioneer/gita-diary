@@ -1,0 +1,64 @@
+import { createHash } from 'node:crypto';
+import { PRIMARY_ORIGIN } from '../src/lib/search-and-sharing.mjs';
+import { validateSiteIdentity } from '../src/lib/site-identity.mjs';
+import { parseEntrySnapshot } from '../src/lib/entry-snapshot.mjs';
+
+export const WORKER = 'gita-diary';
+export const HOSTNAME = new URL(PRIMARY_ORIGIN).hostname;
+export const PROOF_PATH = '/release-proof.json';
+export const VERSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const COMMIT = /^[0-9a-f]{40}$/;
+const PROOF = /^[0-9a-f]{64}$/;
+
+export function hash(value) {
+	return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+export function parseBaseline(value, activeVersion) {
+	if (!VERSION_ID.test(activeVersion) || value?.worker !== WORKER || value.origin !== PRIMARY_ORIGIN ||
+		value.version !== activeVersion || !COMMIT.test(value.commit) || !Array.isArray(value.entries) ||
+		(value.proof !== undefined && !PROOF.test(value.proof))) {
+		throw new Error('Missing or invalid baseline for the active deployment.');
+	}
+	const identity = validateSiteIdentity(value.identity);
+	if (!identity.valid) throw new Error('Active baseline identity invalid.');
+	const entries = parseEntrySnapshot(JSON.stringify(value.entries));
+	if (value.proof && value.proof !== hash({ commit: value.commit, entries, identity: identity.settings })) {
+		throw new Error('Approved archive no longer matches its immutable release proof.');
+	}
+	if (value.entries.some((entry) => Object.keys(entry).some((key) => !['id', 'title', 'content', 'publishedAt'].includes(key)))) {
+		throw new Error('Active baseline contains unpublished fields.');
+	}
+	return { worker: WORKER, origin: PRIMARY_ORIGIN, version: activeVersion, commit: value.commit, identity: identity.settings, entries, ...(value.proof ? { proof: value.proof } : {}) };
+}
+
+/** Code releases only rebuild the active approved snapshot. There is no Notion client on this path. */
+export async function deployCodeRelease({ commit, active, readBaseline, build, upload, record, verify, promote, isLatestMain }) {
+	if (!COMMIT.test(commit)) throw new Error('Invalid release commit.');
+	if (!await isLatestMain(commit)) return 'stale';
+	const initialVersion = await active();
+	const baseline = parseBaseline(await readBaseline(initialVersion), initialVersion);
+	if (baseline.commit === commit) {
+		if (!await verify({ version: initialVersion, proof: baseline.proof, required: !!baseline.proof })) throw new Error('Current live release could not be verified.');
+		return 'unchanged';
+	}
+	const proof = hash({ commit, entries: baseline.entries, identity: baseline.identity });
+	const artifact = await build({ baseline, proof });
+	if (!await isLatestMain(commit) || await active() !== initialVersion) return 'stale';
+	const candidate = await upload({ artifact, proof, previousVersion: initialVersion });
+	if (!VERSION_ID.test(candidate) || candidate === initialVersion) throw new Error('Cloudflare did not return an inactive candidate.');
+	const next = { ...baseline, version: candidate, commit, proof };
+	await record(next);
+	if (!await isLatestMain(commit) || await active() !== initialVersion) return 'stale';
+	try { await promote({ expected: initialVersion, candidate }); }
+	catch {
+		// The provider may have accepted the promotion even if the response was lost.
+		if (await active() !== candidate) throw new Error('Cloudflare promotion did not complete.');
+	}
+	if (!await verify({ version: candidate, proof, required: true })) {
+		// Roll back only a deployment we can still prove is ours.
+		if (await active() === candidate) await promote({ expected: candidate, candidate: initialVersion });
+		throw new Error('Cloudflare release not verified.');
+	}
+	return 'deployed';
+}
