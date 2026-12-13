@@ -57,3 +57,26 @@ test('ambiguous or cross-database rows are not written', async () => {
     await assert.rejects(target.write(day,verified), /ambiguous-notion-destination/);
   }
 });
+
+test('manual test is written by title with no day and never overwrites a dated report', async () => {
+  const title = 'Uji manual · 2026-12-13 14:00 sampai 2026-12-13 16:00 WIB';
+  const item = { ...row, properties: { ...row.properties, 'Hari WIB':{date:null},
+    Laporan:{title:[{plain_text:title}]} } };
+  const target = createNotionReports({source:id, token:'synthetic', request:async (url, options) => {
+    const body = JSON.parse(options.body);
+    if (url.endsWith('/query')) {
+      assert.deepEqual(body.filter,{property:'Laporan',title:{equals:title}});
+      return reply({has_more:false, results:[]});
+    }
+    assert.equal(options.method,'POST');
+    assert.equal(body.properties['Hari WIB'],undefined);
+    assert.equal(body.properties.Laporan.title[0].text.content,title);
+    return reply(item);
+  }});
+  assert.equal(await target.write(day,verified,{smokeTitle:title}),'manual-test-row-verified');
+  const nope = createNotionReports({source:id, token:'synthetic', request:async (url)=>{
+    assert.ok(url.endsWith('/query'));
+    return reply({has_more:false,results:[row]});
+  }});
+  await assert.rejects(nope.write(day,verified,{smokeTitle:title}), /ambiguous-notion-destination/);
+});

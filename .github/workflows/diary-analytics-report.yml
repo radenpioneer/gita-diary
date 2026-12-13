@@ -6,6 +6,10 @@ on:
         description: Read-only check of Cloudflare and the dedicated private Notion database
         type: boolean
         default: true
+      smoke_test:
+        description: Write one labeled two-hour test report without touching daily rows
+        type: boolean
+        default: false
   schedule:
     - cron: '15 0 * * *'
 permissions:
@@ -30,6 +34,7 @@ jobs:
           node-version: '24'
       - run: node scripts/report-private-analytics.mjs
         env:
+          DIARY_REPORT_SMOKE_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.smoke_test }}
           DIARY_REPORT_VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only }}
           DIARY_PROBE_ZONE_ID: ${{ vars.ANALYTICS_ZONE_ID || secrets.ANALYTICS_ZONE_ID || vars.DIARY_ANALYTICS_ZONE_ID || secrets.DIARY_ANALYTICS_ZONE_ID }}
           DIARY_PROBE_TOKEN: ${{ secrets.ANALYTICS_TOKEN || secrets.DIARY_ANALYTICS_TOKEN }}
