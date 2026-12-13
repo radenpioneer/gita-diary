@@ -9,6 +9,8 @@ A push to `main` (or the manual workflow command on `main`) runs offline verific
 Set the GitHub environment `diary-production` to allow only deployments from `main`. Use dedicated credentials, not a personal login or interactive CLI token:
 - Variables: `DIARY_CLOUDFLARE_ACCOUNT_ID` and `DIARY_R2_BUCKET`.
 - Secrets: `DIARY_CLOUDFLARE_TOKEN` (Workers deployment and readback in the intended account); `DIARY_R2_ACCESS_KEY` and `DIARY_R2_SECRET_KEY` (only the private release-state bucket).
+- The workflow also accepts existing GitHub Actions secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_TOKEN`; the environment-scoped Diary settings take precedence. Prefer the environment scope when rotating credentials.
+- Run the manual workflow with `cloudflare_check=true` to verify account routing and read the active version without R2, a deployment, or reporting any credential values. This does not verify write permission.
 - Keep all forms of public access off on the R2 bucket. Do not upload the bucket to the Worker or deploy it as assets.
 - Bootstrap exactly one manifest at `diary/releases/<active Cloudflare version UUID>.json` after verifying the current hostname, active release, Notion-approved identity, and complete published archive. Its fields are `worker`, `origin`, `version`, `commit`, `identity`, and `entries`. Omit `proof` only for adopting a release from before this workflow. Never assume an empty archive if the live release is unknown.
 
