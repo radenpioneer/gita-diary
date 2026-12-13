@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_SITE_IDENTITY } from '../src/lib/site-identity.mjs';
-import { deployCodeRelease, hash, parseBaseline } from '../publisher/github-release.mjs';
+import { adoptReleaseBaseline, deployCodeRelease, hash, parseBaseline } from '../publisher/github-release.mjs';
 import { PRIMARY_ORIGIN } from '../src/lib/search-and-sharing.mjs';
 
 const previous = 'aaaaaaaa-bbbb-cccc-dddd-000000000001';
@@ -139,4 +139,21 @@ test('a mismatched public baseline proof stops a code release before building', 
 	}), /public release proof/);
 	assert.deepEqual(run.calls, []);
 	assert.equal(run.live, previous);
+});
+
+test('staging validates and records a candidate but never calls promotion', async () => {
+	const run = sandbox();
+	assert.equal(await deployCodeRelease({ ...run.adapters, stageOnly: true }), 'staged');
+	assert.equal(run.live, previous);
+	assert.deepEqual(run.calls, ['build', 'upload', 'record']);
+});
+
+test('adopting a legacy release with any articles is denied unless a live proof matches', async () => {
+	let recorded = false;
+	const entry = { manifest: baseline, active: async () => previous, readBaseline: async () => null,
+		record: async () => { recorded = true; }, verifyLegacyEmpty: async () => true, verify: async () => false };
+	await assert.rejects(adoptReleaseBaseline(entry), /verified empty shell/);
+	assert.equal(recorded, false);
+	assert.equal(await adoptReleaseBaseline({ ...entry, manifest: { ...baseline, entries: [] } }), 'adopted');
+	assert.equal(recorded, true);
 });
