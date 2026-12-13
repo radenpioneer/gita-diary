@@ -6,6 +6,10 @@ export type DiaryEntry = {
 	publishedAt: string;
 };
 
+export function isPublicBuild(): boolean {
+	return process.env.GITA_DIARY_BUILD_MODE === 'public-approved';
+}
+
 const opaqueId = /^[A-Za-z0-9_-]{1,64}$/;
 
 export async function getEntries(): Promise<DiaryEntry[]> {

@@ -19,11 +19,12 @@ export async function getStaticPaths() {
 
 const { entry, previous, next, availableEntryIds } = Astro.props;
 const heading = entry.title ?? 'Catatan';
+const description = entry.content.replace(/\s+/g, ' ').trim().slice(0, 200);
 const paragraphs = entry.content.split(/\n\s*\n/).filter(Boolean);
 const [year, month, day] = getWibDateKey(entry.publishedAt).split('-');
 ---
 
-<Layout title={`${heading} — Catatan`}>
+<Layout title={`${heading} — Catatan`} description={description}>
 	<main class="reader">
 		<nav class="site-nav" aria-label="Navigasi utama">
 			<a href="/">Catatan</a>

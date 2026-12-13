@@ -1,3 +1,9 @@
+---
+import { isPublicBuild } from '../lib/entries';
+const { title = 'Catatan', description = 'Catatan Gita.' } = Astro.props;
+const publicBuild = isPublicBuild();
+const canonical = publicBuild && Astro.site ? new URL(Astro.url.pathname, Astro.site).href : undefined;
+---
 <!doctype html>
 <html lang="id">
 	<head>
@@ -6,7 +12,20 @@
 		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 		<link rel="icon" href="/favicon.ico" />
 		<meta name="generator" content={Astro.generator} />
-		<title>{Astro.props.title ?? 'Catatan'}</title>
+		<meta name="robots" content={publicBuild ? 'index,follow' : 'noindex,nofollow'} />
+		<meta name="description" content={description} />
+		{canonical && <link rel="canonical" href={canonical} />}
+		{publicBuild && canonical && <>
+			<link rel="alternate" type="application/rss+xml" title="RSS Catatan" href={new URL('/rss.xml', Astro.site).href} />
+			<meta property="og:type" content="article" />
+			<meta property="og:title" content={title} />
+			<meta property="og:description" content={description} />
+			<meta property="og:url" content={canonical} />
+			<meta name="twitter:card" content="summary" />
+			<meta name="twitter:title" content={title} />
+			<meta name="twitter:description" content={description} />
+		</>}
+		<title>{title}</title>
 	</head>
 	<body>
 		<slot />

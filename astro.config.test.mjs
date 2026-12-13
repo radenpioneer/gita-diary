@@ -16,6 +16,7 @@ export default {
 		define: {
 			...baseConfig.vite.define,
 			'process.env.GITA_DIARY_FIXTURE_JSON': JSON.stringify(fixtureJson),
+			'process.env.GITA_DIARY_BUILD_MODE': JSON.stringify('test-preview'),
 		},
 	},
 };
