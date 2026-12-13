@@ -4,7 +4,6 @@ import { validateSiteIdentity } from '../src/lib/site-identity.mjs';
 import { parseEntrySnapshot } from '../src/lib/entry-snapshot.mjs';
 
 export const WORKER = 'gita-diary';
-export const HOSTNAME = new URL(PRIMARY_ORIGIN).hostname;
 export const PROOF_PATH = '/release-proof.json';
 export const VERSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const COMMIT = /^[0-9a-f]{40}$/;
@@ -33,13 +32,18 @@ export function parseBaseline(value, activeVersion) {
 }
 
 /** Code releases only rebuild the active approved snapshot. There is no Notion client on this path. */
-export async function deployCodeRelease({ commit, active, readBaseline, build, upload, record, verify, promote, isLatestMain }) {
+export async function deployCodeRelease({ commit, active, readBaseline, build, upload, record, verify, promote, isLatestMain, stageOnly = false }) {
 	if (!COMMIT.test(commit)) throw new Error('Invalid release commit.');
 	if (!await isLatestMain(commit)) return 'stale';
 	const initialVersion = await active();
 	const baseline = parseBaseline(await readBaseline(initialVersion), initialVersion);
+	if (baseline.proof && !await verify({ version: initialVersion, proof: baseline.proof, required: true })) {
+		throw new Error('Current public release proof could not be verified.');
+	}
 	if (baseline.commit === commit) {
-		if (!await verify({ version: initialVersion, proof: baseline.proof, required: !!baseline.proof })) throw new Error('Current live release could not be verified.');
+		if (!baseline.proof && !await verify({ version: initialVersion, required: false })) {
+			throw new Error('Current live release could not be verified.');
+		}
 		return 'unchanged';
 	}
 	const proof = hash({ commit, entries: baseline.entries, identity: baseline.identity });
@@ -50,6 +54,7 @@ export async function deployCodeRelease({ commit, active, readBaseline, build, u
 	const next = { ...baseline, version: candidate, commit, proof };
 	await record(next);
 	if (!await isLatestMain(commit) || await active() !== initialVersion) return 'stale';
+	if (stageOnly) return 'staged';
 	try { await promote({ expected: initialVersion, candidate }); }
 	catch {
 		// The provider may have accepted the promotion even if the response was lost.
@@ -61,4 +66,22 @@ export async function deployCodeRelease({ commit, active, readBaseline, build, u
 		throw new Error('Cloudflare release not verified.');
 	}
 	return 'deployed';
+}
+
+export async function adoptReleaseBaseline({ manifest, active, readBaseline, record, verifyLegacyEmpty, verify }) {
+	const version = await active();
+	const baseline = parseBaseline(manifest, version);
+	if (baseline.proof) {
+		if (!await verify({ version, proof: baseline.proof, required: true })) throw new Error('Active release proof is different.');
+	} else if (baseline.entries.length || !await verifyLegacyEmpty(baseline.identity)) {
+		throw new Error('Only a verified empty shell may be adopted without a public version proof.');
+	}
+	const existing = await readBaseline(version);
+	if (existing) {
+		if (hash(parseBaseline(existing, version)) !== hash(baseline)) throw new Error('Existing immutable baseline is different.');
+		return 'unchanged';
+	}
+	if (await active() !== version) throw new Error('Deployment changed before baseline adoption.');
+	await record(baseline);
+	return 'adopted';
 }

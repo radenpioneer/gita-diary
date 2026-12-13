@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AwsClient } from 'aws4fetch';
-import { deployCodeRelease, HOSTNAME, PROOF_PATH, VERSION_ID, WORKER } from '../publisher/github-release.mjs';
+import { adoptReleaseBaseline, deployCodeRelease, PROOF_PATH, VERSION_ID, WORKER } from '../publisher/github-release.mjs';
 import { PRIMARY_ORIGIN } from '../src/lib/search-and-sharing.mjs';
 
 const env = process.env;
@@ -17,12 +17,13 @@ const root = process.cwd();
 let checkStep = 'GitHub input';
 let checkStatus;
 const checkOnly = process.argv.length === 3 && process.argv[2] === '--check-cloudflare';
+const stageOnly = process.argv.length === 3 && process.argv[2] === '--adopt-and-stage';
 const childEnv = Object.fromEntries(['HOME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'CI'].filter((key) => env[key]).map((key) => [key, env[key]]));
 
 function requireCloudflareConfig() {
 	if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_REPOSITORY !== githubRepo || env.GITHUB_REF !== 'refs/heads/main' ||
 		!/^[a-f0-9]{32}$/i.test(account ?? '') || !token) throw new Error('Cloudflare config is unavailable.');
-	if (checkOnly ? env.GITHUB_EVENT_NAME !== 'workflow_dispatch'
+	if (checkOnly || stageOnly ? env.GITHUB_EVENT_NAME !== 'workflow_dispatch'
 		: process.argv.length !== 2 || !['push', 'workflow_dispatch', 'schedule'].includes(env.GITHUB_EVENT_NAME)) {
 		throw new Error('Invalid release trigger.');
 	}
@@ -60,27 +61,15 @@ async function run(command, args, cwd, extraEnv) {
 	});
 }
 
-async function checkDomain() {
-	checkStep = 'custom domain read';
-	const domains = await cloud(`domains?hostname=${encodeURIComponent(HOSTNAME)}`);
-	const exact = domains?.filter((domain) => domain.hostname === HOSTNAME && domain.service === WORKER);
-	if (exact?.length !== 1) throw new Error('Production hostname is not assigned to the intended Worker.');
-}
-
 async function checkPreviewSettings() {
 	checkStep = 'preview settings read';
 	const subdomain = await cloud(`scripts/${WORKER}/subdomain`);
 	if (subdomain?.enabled !== false || subdomain?.previews_enabled !== false) throw new Error('Preview paths must remain disabled.');
 }
 
-async function checkRouting() {
-	await checkDomain();
-	await checkPreviewSettings();
-}
-
 async function checkPermissions() {
 	let allPass = true;
-	for (const check of [checkDomain, checkPreviewSettings, active]) {
+	for (const check of [checkPreviewSettings, active]) {
 		checkStatus = undefined;
 		try {
 			await check();
@@ -109,17 +98,36 @@ function baselineUrl(version) {
 	return `https://${account}.r2.cloudflarestorage.com/${bucket}/diary/releases/${version}.json`;
 }
 
+function textFromHtml(html) {
+	return html.replace(/<[^>]*>/g, ' ').replace(/&#(?:39|x27);/gi, "'").replaceAll('&quot;', '"')
+		.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&').replace(/\s+/gu, ' ').trim();
+}
+
+async function verifyLegacyEmpty(identity) {
+	const [home, archive, about, feed] = await Promise.all(
+		['/', '/archive/', '/about/', '/rss.xml'].map((route) => bounded(PRIMARY_ORIGIN + route)),
+	);
+	if (!home.ok || !archive.ok || !about.ok || (feed.status !== 404 && !feed.ok)) return false;
+	if (feed.ok && /<item[\s>]/.test(await feed.text())) return false;
+	const [homeHtml, archiveHtml, aboutHtml] = await Promise.all([home.text(), archive.text(), about.text()]);
+	if (/href=["'](?:https:\/\/gita\.radenpioneer\.net)?\/entry\//i.test(homeHtml + archiveHtml)) return false;
+	const renderedHome = textFromHtml(homeHtml);
+	const renderedAbout = textFromHtml(aboutHtml);
+	return renderedHome.includes(identity.title) && (!identity.tagline || renderedHome.includes(identity.tagline)) &&
+		identity.about.split(/\n\s*\n/).every((paragraph) => renderedAbout.includes(paragraph.replace(/\s+/gu, ' ').trim()));
+}
+
 async function main() {
 	requireCloudflareConfig();
 	if (checkOnly) return checkPermissions();
-	await checkRouting();
+	await checkPreviewSettings();
 	requireStoreConfig();
 	const r2 = new AwsClient({ accessKeyId: env.DIARY_R2_ACCESS_KEY, secretAccessKey: env.DIARY_R2_SECRET_KEY, service: 's3', region: 'auto' });
 	const scratch = await mkdtemp(path.join(tmpdir(), 'diary-code-'));
 	const out = `.local/builds/release-code-${randomUUID()}`;
 	try {
-		const result = await deployCodeRelease({
-			commit, active,
+		const adapters = {
+			commit, active, stageOnly,
 			isLatestMain: async (sha) => {
 				const response = await bounded(`https://api.github.com/repos/${githubRepo}/git/ref/heads/main`, {
 					headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'gita-diary-release' },
@@ -129,7 +137,9 @@ async function main() {
 			},
 			readBaseline: async (version) => {
 				const response = await r2.fetch(baselineUrl(version), { redirect: 'error', signal: AbortSignal.timeout(15_000) });
-				return response.ok ? response.json() : null;
+				if (response.status === 404) return null;
+				if (!response.ok) throw new Error('Release store read failed.');
+				return response.json();
 			},
 			build: async ({ baseline, proof }) => {
 				const snapshot = path.join(scratch, 'approved.json');
@@ -160,7 +170,8 @@ async function main() {
 				if (!response.ok) throw new Error('Immutable manifest write failed.');
 			},
 			promote: async ({ expected, candidate }) => {
-				await checkRouting();
+				if (stageOnly) throw new Error('Staging never promotes a version.');
+				await checkPreviewSettings();
 				if (await active() !== expected) throw new Error('Live deployment changed before promotion.');
 				await cloud(`scripts/${WORKER}/deployments`, { strategy: 'percentage', versions: [{ version_id: candidate, percentage: 100 }] });
 			},
@@ -171,7 +182,7 @@ async function main() {
 							const screen = await bounded(PRIMARY_ORIGIN + '/');
 							const response = required ? await bounded(`${PRIMARY_ORIGIN}${PROOF_PATH}?version=${version}`, { cache: 'no-store' }) : null;
 							if (screen.ok && (!required || (response.ok && (await response.json()).proof === proof))) {
-								await checkRouting();
+								await checkPreviewSettings();
 								return true;
 							}
 						}
@@ -180,7 +191,13 @@ async function main() {
 				}
 				return false;
 			},
-		});
+		};
+		if (stageOnly && env.DIARY_BOOTSTRAP_MANIFEST) {
+			await adoptReleaseBaseline({ ...adapters, manifest: JSON.parse(env.DIARY_BOOTSTRAP_MANIFEST), verifyLegacyEmpty });
+			console.log('Private release baseline verified and recorded.');
+		}
+		const result = await deployCodeRelease(adapters);
+		if (stageOnly && result !== 'staged') throw new Error('No independent inactive version could be staged.');
 		console.log(`Diary code release: ${result}.`);
 	} finally {
 		await Promise.all([scratch, out, out + '-cache'].map((directory) => rm(directory, { recursive: true, force: true })));
