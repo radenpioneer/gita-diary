@@ -113,29 +113,65 @@ function matchesVerifiedRelease(verification, { releaseId, entryUrl, contentHash
  * Adapter contracts require atomic version claims and immutable deployments, so a failed
  * build/deploy cannot replace the last known-good site.
  */
-export async function handleNotionWebhook({ request, verificationToken, adapters }) {
-	if (!(request instanceof Request) || request.method !== 'POST' || !adaptersAreComplete(adapters)) return { status: 'rejected', reason: 'invalid-request' };
+async function readBoundedBody(request) {
+	if (!request.body) return null;
+	const reader = request.body.getReader();
+	const chunks = [];
+	let bytes = 0;
+	try {
+		while (true) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			bytes += value.byteLength;
+			if (bytes > MAX_WEBHOOK_BYTES) {
+				void reader.cancel().catch(() => {});
+				return null;
+			}
+			chunks.push(value);
+		}
+		const combined = new Uint8Array(bytes);
+		let offset = 0;
+		for (const chunk of chunks) { combined.set(chunk, offset); offset += chunk.byteLength; }
+		return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(combined);
+	} finally {
+		reader.releaseLock();
+	}
+}
+
+export async function authenticateNotionWebhook({ request, verificationToken }) {
+	if (!(request instanceof Request) || request.method !== 'POST') return { status: 'rejected', reason: 'invalid-request' };
 	if (!verificationToken) return { status: 'retry' };
 	const declaredLength = Number(request.headers.get('content-length'));
 	if (Number.isFinite(declaredLength) && declaredLength > MAX_WEBHOOK_BYTES) return { status: 'rejected', reason: 'invalid-event' };
+	if (!/^sha256=[a-f\d]{64}$/i.test(request.headers.get('x-notion-signature') ?? '')) return { status: 'rejected', reason: 'unauthorized' };
 	let body;
-	try {
-		body = await request.text();
-	} catch {
-		return { status: 'rejected', reason: 'invalid-event' };
-	}
-	if (encoder.encode(body).byteLength > MAX_WEBHOOK_BYTES) return { status: 'rejected', reason: 'invalid-event' };
+	try { body = await readBoundedBody(request); }
+	catch { return { status: 'rejected', reason: 'invalid-event' }; }
+	if (body === null) return { status: 'rejected', reason: 'invalid-event' };
 	if (!await verifyNotionWebhookSignature({ body, signature: request.headers.get('x-notion-signature'), verificationToken })) return { status: 'rejected', reason: 'unauthorized' };
 	const event = parseEvent(body);
 	if (!event) return { status: 'rejected', reason: 'invalid-event' };
 	if (event.ignored) return { status: 'ignored', reason: 'irrelevant-event' };
+	return { status: 'verified', event };
+}
+
+export async function handleNotionWebhook({ request, verificationToken, adapters }) {
+	if (!adaptersAreComplete(adapters)) return { status: 'rejected', reason: 'invalid-request' };
+	const verified = await authenticateNotionWebhook({ request, verificationToken });
+	if (verified.status !== 'verified') return verified;
+	return publishCurrentDiaryPage({ pageId: verified.event.pageId, adapters });
+}
+
+// Internal adapter entry point for authenticated webhook or private reconciliation only.
+export async function publishCurrentDiaryPage({ pageId, expectedVersion, adapters }) {
+	if (!adaptersAreComplete(adapters)) return { status: 'rejected', reason: 'invalid-request' };
 	const origin = trustedOrigin(adapters.publicOrigin);
 	if (!origin) return { status: 'retry' };
 
 	try {
-		const current = await adapters.getCurrentSubmission(event.pageId);
+		const current = await adapters.getCurrentSubmission(pageId);
 		if (!current) return { status: 'ignored', reason: 'unknown-submission' };
-		if (current.pageId !== event.pageId || typeof current.version !== 'string' || !current.version || current.authorizedVersion !== current.version) return { status: 'ignored', reason: 'authorization-mismatch' };
+		if (current.pageId !== pageId || typeof current.version !== 'string' || !current.version || current.authorizedVersion !== current.version || (expectedVersion !== undefined && current.version !== expectedVersion)) return { status: 'ignored', reason: 'authorization-mismatch' };
 		if (!['Ready', 'Publishing'].includes(current.status)) return { status: 'ignored', reason: 'not-ready' };
 		const submission = current.submission;
 		if (!submission || submission.id !== current.id || !isCanonicalPermalink({ id: submission.id, url: submission.url, origin })) return { status: 'retry' };
