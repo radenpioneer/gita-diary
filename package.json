@@ -8,6 +8,7 @@
 	"scripts": {
 		"dev": "astro dev",
 		"build": "astro build",
+		"test:analytics": "node scripts/check-readership-analytics.mjs",
 		"test:reader": "node scripts/check-reader-build.mjs",
 		"preview": "astro build && astro preview",
 		"astro": "astro",
