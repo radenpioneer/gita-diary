@@ -8,6 +8,7 @@ function richText(block) {
 	if (!Array.isArray(values)) throw new Error(`Unsupported or incomplete Notion block: ${block.type}`);
 	return values.map((item) => {
 		if (typeof item?.plain_text !== 'string') throw new Error('Notion rich text is incomplete.');
+		if (item.type && item.type !== 'text') throw new Error('Unsupported Notion rich text.');
 		if (item.href || item.text?.link?.url) throw new Error('Notion hyperlinks are not supported by this text-only reader.');
 		return item.plain_text;
 	}).join('');
@@ -28,10 +29,6 @@ function blockText(block) {
 			if (typeof checked !== 'boolean') throw new Error('Notion checklist state is incomplete.');
 			return `${checked ? '☑' : '☐'} ${text}`;
 		}
-		case 'child_page': {
-			if (typeof block.child_page?.title !== 'string') throw new Error('Notion child page is incomplete.');
-			return block.child_page.title;
-		}
 		default: throw new Error(`Unsupported Notion block: ${block.type}`);
 	}
 }
@@ -40,6 +37,7 @@ async function notionRequest(path, token, fetchImpl, options = {}, timeoutMs = R
 	try {
 		const response = await fetchImpl(`${NOTION_API}${path}`, {
 			...options,
+			redirect: 'error',
 			signal: AbortSignal.timeout(timeoutMs),
 			headers: { Authorization: `Bearer ${token}`, 'Notion-Version': NOTION_VERSION, ...(options.method === 'POST' ? { 'Content-Type': 'application/json' } : {}), ...options.headers },
 		});
@@ -53,9 +51,10 @@ async function notionRequest(path, token, fetchImpl, options = {}, timeoutMs = R
 async function readAll(path, token, fetchImpl, requestOptions = {}, timeoutMs = REQUEST_DEADLINE_MS) {
 	const results = [];
 	let cursor;
+	let scannedPages = 0;
 	const seenCursors = new Set();
 	do {
-		if (results.length > MAX_PAGES_PER_COLLECTION * 100) throw new Error('Notion result exceeded the safe page limit.');
+		if (++scannedPages > MAX_PAGES_PER_COLLECTION) throw new Error('Notion result exceeded the safe page limit.');
 		const isPost = requestOptions.method === 'POST';
 		const separator = path.includes('?') ? '&' : '?';
 		const paginatedPath = isPost ? path : `${path}${separator}page_size=100${cursor ? `&start_cursor=${encodeURIComponent(cursor)}` : ''}`;
@@ -72,7 +71,8 @@ async function readAll(path, token, fetchImpl, requestOptions = {}, timeoutMs = 
 	return results;
 }
 
-async function bodyFromBlocks(blocks, token, fetchImpl, timeoutMs) {
+async function bodyFromBlocks(blocks, token, fetchImpl, timeoutMs, depth = 0) {
+	if (depth > 20) throw new Error('Notion body exceeded the safe nesting limit.');
 	const chunks = [];
 	for (const block of blocks) {
 		const ownText = blockText(block);
@@ -80,7 +80,7 @@ async function bodyFromBlocks(blocks, token, fetchImpl, timeoutMs) {
 		if (block.has_children) {
 			if (typeof block.id !== 'string') throw new Error('Notion child block identity is missing.');
 			const children = await readAll(`/blocks/${encodeURIComponent(block.id)}/children`, token, fetchImpl, {}, timeoutMs);
-			chunks.push(await bodyFromBlocks(children, token, fetchImpl, timeoutMs));
+			chunks.push(await bodyFromBlocks(children, token, fetchImpl, timeoutMs, depth + 1));
 		}
 	}
 	return chunks.filter(Boolean).join('\n\n');
@@ -119,12 +119,15 @@ export async function readNotionArchive({ dataSourceId, token, fetchImpl = fetch
 	if (publishedById.size !== publishedEntries.length) throw new Error('Trusted published baseline contains duplicate identities.');
 	const pages = await readAll(`/data_sources/${encodeURIComponent(dataSourceId)}/query`, token, fetchImpl, { method: 'POST', body: JSON.stringify({ page_size: 100 }) }, requestTimeoutMs);
 	const entriesById = new Map(publishedById);
+	const seenReadyIds = new Set();
 	for (const page of pages) {
 		if (!page || page.archived || page.in_trash) continue;
 		const status = statusOf(page);
 		if (status !== 'Ready') continue;
 		if (typeof page.id !== 'string' || !page.id) throw new Error('Notion submission identity is missing.');
 		const id = page.id.replaceAll('-', '');
+		if (seenReadyIds.has(id)) throw new Error('Notion archive contains duplicate submission identities.');
+		seenReadyIds.add(id);
 		if (publishedById.has(id)) continue;
 		const entry = {
 			id,
@@ -135,6 +138,5 @@ export async function readNotionArchive({ dataSourceId, token, fetchImpl = fetch
 		entriesById.set(id, entry);
 	}
 	const entries = [...entriesById.values()];
-	if (new Set(entries.map((entry) => entry.id)).size !== entries.length) throw new Error('Notion archive contains duplicate submission identities.');
 	return entries.sort((left, right) => Date.parse(right.publishedAt) - Date.parse(left.publishedAt));
 }

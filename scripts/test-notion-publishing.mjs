@@ -57,7 +57,7 @@ test('uses the data-source API and Notion 2026 version; selects Ready and keeps 
 	});
 	assert.deepEqual(entries[1], immutablePublished);
 	assert.ok(!calls.some((call) => call.url.includes(pages[2].id)), 'a published page body is not reread');
-	assert.ok(calls.every((call) => call.options.headers['Notion-Version'] === '2026-03-11'));
+	assert.ok(calls.every((call) => call.options.headers['Notion-Version'] === '2026-03-11' && call.options.redirect === 'error'));
 	assert.ok(calls.every((call) => !JSON.stringify(call).includes('PRIVATE-PROPERTY')));
 	const query = calls.find((call) => call.url.includes('/data_sources/'));
 	assert.ok(query);
@@ -82,6 +82,8 @@ test('does not silently drop unsupported blocks or incomplete rich text', async 
 	const page = ready('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'Ready', 'Synthetic');
 	for (const block of [
 		{ id: 'x', type: 'image', image: {} },
+		{ id: 'x', type: 'child_page', has_children: true, child_page: { title: 'Synthetic private child' } },
+		{ id: 'x', type: 'paragraph', paragraph: { rich_text: [{ type: 'mention', plain_text: 'Synthetic mention' }] } },
 		{ id: 'x', type: 'paragraph', paragraph: { rich_text: [{ text: { content: 'missing plain text' } }] } },
 		{ id: 'x', type: 'paragraph', paragraph: { rich_text: [{ plain_text: 'linked text', href: 'https://example.invalid' }] } },
 	]) {
@@ -120,4 +122,12 @@ test('rejects missing settings and preview clock before making a request', async
 	await assert.rejects(readNotionArchive({ dataSourceId: '', token: 'token', fetchImpl, previewTime: PREVIEW_TIME }), /required/);
 	await assert.rejects(readNotionArchive({ dataSourceId: 'ds', token: 'token', fetchImpl }), /preview time is required/);
 	assert.equal(called, false);
+});
+
+test('duplicate Ready IDs abort the archive instead of silently replacing content', async () => {
+	const page = ready('dddddddd-dddd-dddd-dddd-dddddddddddd', 'Ready', 'Synthetic');
+	const { fetchImpl } = transport({ pages: [page, page], blocks: {
+		[page.id]: [{ type: 'paragraph', paragraph: { rich_text: [{ plain_text: 'Synthetic body' }] } }],
+	} });
+	await assert.rejects(readNotionArchive({ dataSourceId: 'ds', token: 'token', fetchImpl, previewTime: PREVIEW_TIME }), /duplicate submission identities/);
 });
