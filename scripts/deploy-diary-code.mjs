@@ -16,6 +16,8 @@ const githubRepo = 'radenpioneer/gita-diary';
 const root = process.cwd();
 let checkStep = 'GitHub input';
 let checkStatus;
+let stagingStep = 'configuration';
+let publicStatuses;
 const checkOnly = process.argv.length === 3 && process.argv[2] === '--check-cloudflare';
 const stageOnly = process.argv.length === 3 && process.argv[2] === '--adopt-and-stage';
 const childEnv = Object.fromEntries(['HOME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'CI'].filter((key) => env[key]).map((key) => [key, env[key]]));
@@ -104,9 +106,11 @@ function textFromHtml(html) {
 }
 
 async function verifyLegacyEmpty(identity) {
+	stagingStep = 'live empty archive and identity comparison';
 	const [home, archive, about, feed] = await Promise.all(
 		['/', '/archive/', '/about/', '/rss.xml'].map((route) => bounded(PRIMARY_ORIGIN + route)),
 	);
+	publicStatuses = [home, archive, about, feed].map((response) => response.status).join('/');
 	if (!home.ok || !archive.ok || !about.ok || (feed.status !== 404 && !feed.ok)) return false;
 	if (feed.ok && /<item[\s>]/.test(await feed.text())) return false;
 	const [homeHtml, archiveHtml, aboutHtml] = await Promise.all([home.text(), archive.text(), about.text()]);
@@ -120,7 +124,9 @@ async function verifyLegacyEmpty(identity) {
 async function main() {
 	requireCloudflareConfig();
 	if (checkOnly) return checkPermissions();
+	stagingStep = 'Worker preview settings';
 	await checkPreviewSettings();
+	stagingStep = 'R2 configuration';
 	requireStoreConfig();
 	const r2 = new AwsClient({ accessKeyId: env.DIARY_R2_ACCESS_KEY, secretAccessKey: env.DIARY_R2_SECRET_KEY, service: 's3', region: 'auto' });
 	const scratch = await mkdtemp(path.join(tmpdir(), 'diary-code-'));
@@ -136,12 +142,14 @@ async function main() {
 				return (await response.json()).object?.sha === sha;
 			},
 			readBaseline: async (version) => {
+				stagingStep = 'R2 baseline read';
 				const response = await r2.fetch(baselineUrl(version), { redirect: 'error', signal: AbortSignal.timeout(15_000) });
 				if (response.status === 404) return null;
 				if (!response.ok) throw new Error('Release store read failed.');
 				return response.json();
 			},
 			build: async ({ baseline, proof }) => {
+				stagingStep = 'static build';
 				const snapshot = path.join(scratch, 'approved.json');
 				await writeFile(snapshot, JSON.stringify(baseline.entries), { mode: 0o600 });
 				await run('npm', ['run', 'build:public'], root, { GITA_DIARY_APPROVED_SNAPSHOT: snapshot,
@@ -154,15 +162,18 @@ async function main() {
 				return scratch;
 			},
 			upload: async ({ artifact, proof }) => {
+				stagingStep = 'inactive Cloudflare upload';
 				const message = `diary-code:${proof}:${env.GITHUB_RUN_ID}:${env.GITHUB_RUN_ATTEMPT}`;
 				await run(path.join(root, 'node_modules', '.bin', 'cf'), ['workers', 'versions', 'create', './public', '--message', message], artifact,
 					{ CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token });
+				stagingStep = 'inactive version lookup';
 				const listing = await cloud(`scripts/${WORKER}/versions`);
 				const matches = listing?.items?.filter((version) => version.annotations?.['workers/message'] === message);
 				if (matches?.length !== 1) throw new Error('Could not identify the staged release.');
 				return matches[0].id;
 			},
 			record: async (next) => {
+				stagingStep = 'R2 baseline write';
 				const response = await r2.fetch(baselineUrl(next.version), {
 					method: 'PUT', headers: { 'If-None-Match': '*', 'Content-Type': 'application/json' },
 					body: JSON.stringify(next), redirect: 'error', signal: AbortSignal.timeout(15_000),
@@ -193,6 +204,7 @@ async function main() {
 			},
 		};
 		if (stageOnly && env.DIARY_BOOTSTRAP_MANIFEST) {
+			stagingStep = 'active release and manifest match';
 			await adoptReleaseBaseline({ ...adapters, manifest: JSON.parse(env.DIARY_BOOTSTRAP_MANIFEST), verifyLegacyEmpty });
 			console.log('Private release baseline verified and recorded.');
 		}
@@ -207,6 +219,8 @@ async function main() {
 main().catch(() => {
 	console.error(checkOnly
 		? `Read-only Cloudflare check stopped at ${checkStep}${Number.isInteger(checkStatus) ? ` (HTTP ${checkStatus})` : ''}.`
-		: 'Diary code release stopped: configuration, baseline, build, or live verification failed. Check providers from the private console.');
+		: stageOnly
+			? `Diary staging stopped at ${stagingStep}${publicStatuses ? ` (public HTTP ${publicStatuses})` : ''}.`
+			: 'Diary code release stopped: configuration, baseline, build, or live verification failed. Check providers from the private console.');
 	process.exitCode = 1;
 });
