@@ -17,13 +17,60 @@ Set the GitHub environment `diary-production` to allow only deployments from `ma
 
 The code-only job rebuilds that exact approved archive and approved identity, without talking to Notion. It stages an immutable Workers version, writes its private manifest using a create-only condition, rechecks the active version and tip of `main`, and promotes only the staged version. A live proof at the public hostname ties the deployed version to the build, without article text or identifiers. After adoption, the next code release checks that proof before building and rechecks the new proof after promotion. CI does not request the account-wide custom-domain list. If verification fails, it restores the previous release only if its own candidate is still active. Do not run a manual deploy in parallel with a production workflow: provider APIs have no compare-and-promote precondition, so operators must use the same release channel. If adopting a manual release later, register its new baseline first.
 
-## Notion readiness (not publication)
+## Production editorial handoff (manual)
 
-The same workflow accepts a `diary-notion-ready` repository dispatch from a future verified relay and an hourly reconciliation run. It trusts no data in the dispatch. Its read-only readiness job queries exactly one production Submissions data source, requires a digest in Ready Version bound to the native title, complete body and revision target, and skips Draft or cross-source data. It logs no title, body, IDs, or readiness counts. A failed check does not mutate anything.
+The production blog is live. The Actions pipeline above deploys code only from
+an already-approved archive. It does not publish a new Notion entry. The hosted
+Dot can inspect the private editorial queue through the existing personal Notion
+connection while the Mac is off. Queue alerts are status only, not permission to
+publish. Do not add a Notion token to GitHub for this mode.
 
-Enable this job separately with `DIARY_NOTION_PREFLIGHT_ENABLED=true`, a dedicated read-only `DIARY_NOTION_READ_TOKEN`, and `DIARY_NOTION_SUBMISSIONS_SOURCE`. Never connect the pilot or private notes to the production integration.
+For a manual content release:
 
-**Remaining launch gates:** provision and validate production credentials, adopt the active baseline, pass private staging with the actual Cloudflare adapter, and test a verified Notion relay. Before allowing automated content writes, integrate ticket 10's guarded publish/confirm path with immutable release manifests and ticket 11 recovery; verify the publication clock, revisions, withdrawals, privacy feedback and live URL confirmation end to end. Do not change Draft or enable either production flag just to test workflow dispatch.
+1. Confirm which exact entry or revision is authorized. From the editorial
+   source only, fetch its complete native body and compare the canonical snapshot
+   with its recorded Ready Version. A Draft, partial read, mismatched version,
+   or ambiguous approval stops the release. Do not treat a notification as
+   authorization.
+2. Pause competing production deploys before staging a content change. Start from
+   the independently verified active release and complete approved archive; never
+   infer that the archive is empty. Build from the validated public projection.
+   Stage the exact immutable candidate and its private baseline manifest before
+   promoting. Do not use Git, Actions inputs, PR comments, or artifacts as a
+   transport for unpublished content.
+3. Reread the authorized version immediately before the controlled promotion; abort
+   on a change. A reread is not a cross-system atomic fence. This is an explicit
+   operator-controlled procedure, not a safe unattended publisher.
+4. From Dot Cloud, verify the exact active proof and entry permalink before
+   confirming Published in Notion. Keep the previous known-good release available.
+   When correcting, retain the canonical URL and first publication timestamp.
+   When withdrawing, verify removal from the permalink, listings, RSS, and
+   sitemap before confirming, and retain the withdrawal manifest.
+5. If promotion succeeded but Notion confirmation failed, first verify the
+   already-active manifest, approved projection, live permalink and actual
+   publication time. Repair confirmation only for the same authorized version;
+   do not deploy a duplicate. If anything disagrees, stop and investigate.
+   Resume code deploys only after the active release and registered baseline agree.
+
+## Automated content launch gates
+
+A private rehearsal verified a hosted read of a synthetic Ready version using
+the existing Notion connector, recovery without a second build, correction,
+withdrawal, and [an atomic create-only storage fence on R2][fence]. None of
+these tests grants the production Worker authority to publish Notion content.
+The repository has a separate optional Actions readiness job behind
+`DIARY_NOTION_PREFLIGHT_ENABLED` for a future dedicated read-only Notion
+connection. Keep it off when using the existing hosted Dot connection.
+
+Before enabling unattended production content writes, verify a private
+transport for exactly the approved public projection, with no drafts, broad
+Notion access, or credentials in the public repository. Prove that revocation
+and the final public promotion share the same authoritative fence: a successful
+R2 conditional write alone does not fence a separate Cloudflare Workers traffic
+switch. Verify readback and failure recovery against that final boundary before
+turning on unattended publishing. Until then leave the live content path manual.
+
+[fence]: https://github.com/radenpioneer/gita-diary/actions/runs/49098799455
 
 ## Validation
 
