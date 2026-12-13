@@ -157,3 +157,9 @@ test('adopting a legacy release with any articles is denied unless a live proof 
 	assert.equal(await adoptReleaseBaseline({ ...entry, manifest: { ...baseline, entries: [] } }), 'adopted');
 	assert.equal(recorded, true);
 });
+
+test('loss of the external verification channel rolls back the provisional version', async () => {
+	const run = sandbox();
+	await assert.rejects(deployCodeRelease({ ...run.adapters, verify: async () => { throw new Error('Verification transport lost.'); } }), /not verified/);
+	assert.equal(run.live, previous);
+});

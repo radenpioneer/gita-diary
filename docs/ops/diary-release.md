@@ -28,3 +28,9 @@ Enable this job separately with `DIARY_NOTION_PREFLIGHT_ENABLED=true`, a dedicat
 ## Validation
 
 Run `node --test scripts/test-*.mjs`, `npm run test:discoverability` and `npm run test:withdrawal-build`. Tests use synthetic content. Test production jobs in a staging repository/Worker before enabling them on the blog.
+
+## Dot Cloud verifier
+
+The GitHub runner does not read the public site for production code releases. Before first adoption, independently inspect the live empty site and exact approved identity from Dot Cloud; if they match, set the temporary environment secret `DIARY_BOOTSTRAP_EMPTY_CLOUD_CHECKED=true` alongside the exact initial manifest. Never use it to adopt a nonempty archive. Remove both temporary values after staging.
+
+Automated code releases must correspond to one PR merged into main. GitHub posts a machine-only request on that PR with the commit, candidate version, proof, nonce, and run ID. Dot Cloud reads only the intended site's public version proof. A receipt from the repository owner, for exactly that request and within its wait window, is necessary for success. No diary content or secrets appear in comments. On failure or timeout, the workflow restores the former active version if the provisional candidate is still the current one. Store the approved receipt in private R2 for future code releases. If the runner is terminated outside the normal rollback path, the next run refuses to build from an unconfirmed baseline; the operator must reconcile the active version before continuing. None of this activates Notion publishing.
