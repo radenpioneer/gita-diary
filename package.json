@@ -8,6 +8,7 @@
 	"scripts": {
 		"dev": "astro dev",
 		"build": "astro build",
+		"build:public": "astro build --config astro.config.public.mjs",
 		"test:analytics": "node scripts/check-readership-analytics.mjs",
 		"test:reader": "node scripts/check-reader-build.mjs",
 		"test:revisions": "node --test scripts/test-published-revisions.mjs",
@@ -34,6 +35,8 @@
 		"cf": "^1.1.0"
 	},
 	"devDependencies": {
+		"@expo-google-fonts/lora": "0.4.2",
+		"@resvg/resvg-js": "2.6.2",
 		"wrangler": "^4.173.1"
 	}
 }

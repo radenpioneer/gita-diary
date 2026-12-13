@@ -27,6 +27,10 @@ const untitledEntry = {
   id: 'untitled-entry', content: 'Kalimat pembuka tanpa judul, tetap punya alamat permanen.',
   publishedAt: '2026-12-12T08:00:00+07:00',
 };
+const laterUntitled = {
+  id: 'later-untitled', content: 'Catatan lain pada hari yang sama.',
+  publishedAt: '2026-12-12T23:59:00+07:00',
+};
 const controlEntry = {
   id: 'control-character', title: 'Karakter kontrol', content: 'Kontrol XML: sebelum\u0001sesudah.',
   publishedAt: '2026-12-11T08:00:00+07:00',
@@ -35,7 +39,12 @@ const previewEntry = {
   id: 'private-preview', title: 'DRAFT-MARKER-TICKET-09', content: 'PRIVATE-CONTENT-TICKET-09',
   publishedAt: '2026-12-13T10:45:00+07:00', privateProperty: 'PRIVATE-PROPERTY-TICKET-09',
 };
-const publicEntries = [publicEntry, untitledEntry, controlEntry];
+const publicEntries = [publicEntry, untitledEntry, laterUntitled, controlEntry,
+  ...Array.from({ length: 27 }, (_, index) => ({
+    id: `older-${index}`, title: `Contoh arsip ${index}`, content: 'Teks sintetis untuk pengujian paginasi.',
+    publishedAt: '2026-12-10T05:00:00+07:00',
+  })),
+];
 const previewEntries = [publicEntry, previewEntry];
 let ownsPublicOutput = false;
 let ownsPrivateOutput = false;
@@ -128,11 +137,56 @@ try {
   assert.match(page, /<link rel="canonical" href="https:\/\/gita-diary\.invalid\/entry\/approved-entry\/"/);
   assert.match(page, /property="og:url" content="https:\/\/gita-diary\.invalid\/entry\/approved-entry\/"/);
   assert.match(page, /<meta property="og:description" content="Ini tulisan yang sudah disetujui\."/);
+  const jsonLd = (html) => JSON.parse(html.match(/<script type="application\/ld\+json">([^<]*)<\/script>/)[1]);
+  const origin = 'https://gita-diary.invalid';
+  const about = await readFile(path.join(publicOutput, 'about/index.html'), 'utf8');
+  const notFound = await readFile(path.join(publicOutput, '404.html'), 'utf8');
+  const untitled = await readFile(path.join(publicOutput, 'entry/untitled-entry/index.html'), 'utf8');
+  const robots = await readFile(path.join(publicOutput, 'robots.txt'), 'utf8');
+  assert.deepEqual(jsonLd(index)['@graph'].map((node) => node['@type']), ['WebSite', 'Blog']);
+  assert.equal(jsonLd(about)['@type'], 'AboutPage');
+  assert.equal(jsonLd(page)['@type'], 'BlogPosting');
+  assert.equal(jsonLd(page).datePublished, '2026-12-12T03:45:00.000Z');
+  assert.equal(jsonLd(page).author.url, origin + '/about/');
+  assert.ok(!('dateModified' in jsonLd(page)));
+  assert.match(page, /property="og:locale" content="id_ID"/);
+  assert.match(page, /name="twitter:card" content="summary_large_image"/);
+  assert.match(untitled, /Catatan 12 Desember 2026, 08\.00 WIB/);
+  assert.doesNotMatch(untitled, /<h1[\s>]/);
+  const later = await readFile(path.join(publicOutput, 'entry/later-untitled/index.html'), 'utf8');
+  assert.match(later, /Catatan 12 Desember 2026, 23\.59 WIB/);
+  const paginated = await readFile(path.join(publicOutput, 'page/2/index.html'), 'utf8');
+  assert.equal(jsonLd(paginated)['@type'], 'CollectionPage');
+  assert.equal(jsonLd(paginated).url, origin + '/page/2/');
+  const datedArchive = await readFile(path.join(publicOutput, 'archive/2026/12/12/index.html'), 'utf8');
+  assert.equal(jsonLd(datedArchive)['@type'], 'CollectionPage');
+  assert.doesNotMatch(datedArchive, /property="article:/);
+  assert.match(robots, /Sitemap: https:\/\/gita-diary\.invalid\/sitemap\.xml/);
+  assert.ok(sitemap.includes(origin + '/about/'));
+  assert.match(notFound, /noindex,nofollow/);
+  assert.doesNotMatch(notFound, /application\/ld\+json|property="og:|rel="canonical"/);
+  for (const [html, file] of [[index, 'site.png'], [page, 'entry-approved-entry.png']]) {
+    assert.ok(html.includes(origin + '/share/' + file));
+    const png = await readFile(path.join(publicOutput, 'share', file));
+    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
+  }
   await assertXml(feed);
   await assertXml(sitemap);
 
   assert.deepEqual(await snapshot(publishedBaseline), baselineBefore, 'the public-shaped test never changes the real published baseline');
   assert.deepEqual(await snapshot(cloudflareOutput), cloudflareBefore, 'the public-shaped test never changes Cloudflare output');
+
+  const previousCard = await readFile(path.join(publicOutput, 'share/entry-approved-entry.png'));
+  const revised = { ...publicEntry, title: 'Judul hasil revisi', content: 'Teks hasil revisi.' };
+  await build('astro.config.public-test.mjs', [revised], publicBuildDir, publicCacheDir);
+  const revisedPage = await readFile(path.join(publicOutput, 'entry/approved-entry/index.html'), 'utf8');
+  assert.equal(jsonLd(revisedPage).headline, revised.title);
+  assert.equal(jsonLd(revisedPage).datePublished, jsonLd(page).datePublished);
+  assert.equal(jsonLd(revisedPage).url, jsonLd(page).url);
+  assert.doesNotMatch(await readTree(publicOutput), /Catatan yang disetujui|Ini tulisan yang sudah disetujui/);
+  assert.notDeepEqual(await readFile(path.join(publicOutput, 'share/entry-approved-entry.png')), previousCard);
+  await assert.rejects(access(path.join(publicOutput, 'share/entry-untitled-entry.png')), { code: 'ENOENT' });
 
   await build('astro.config.public-test.mjs', [], publicBuildDir, publicCacheDir);
   const emptyFeed = await readFile(path.join(publicOutput, 'rss.xml'), 'utf8');
@@ -150,6 +204,8 @@ try {
   assert.doesNotMatch(privatePage, /rel="canonical"|property="og:url"|application\/rss\+xml|https:\/\/gita-diary\.invalid/);
   await assert.rejects(access(path.join(privateOutput, 'rss.xml')), { code: 'ENOENT' });
   await assert.rejects(access(path.join(privateOutput, 'sitemap.xml')), { code: 'ENOENT' });
+  await assert.rejects(access(path.join(privateOutput, 'share')), { code: 'ENOENT' });
+  await assert.rejects(access(path.join(privateOutput, 'robots.txt')), { code: 'ENOENT' });
   assert.match(privatePage, /PRIVATE-CONTENT-TICKET-09/);
   assert.doesNotMatch(privatePage, /PRIVATE-PROPERTY-TICKET-09/);
 
@@ -163,6 +219,8 @@ try {
   await assert.rejects(access(path.join(placeholderOutput, 'rss.xml')), { code: 'ENOENT' });
   await assert.rejects(access(path.join(placeholderOutput, 'sitemap.xml')), { code: 'ENOENT' });
 
+  await assert.rejects(access(path.join(placeholderOutput, 'share')), { code: 'ENOENT' });
+  await assert.rejects(access(path.join(placeholderOutput, 'robots.txt')), { code: 'ENOENT' });
   console.log('RSS, sitemap, metadata, and private-preview discoverability checks passed.');
 } finally {
   if (ownsPublicOutput) await rm(publicOutput, { recursive: true, force: true });

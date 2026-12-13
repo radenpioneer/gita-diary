@@ -95,6 +95,7 @@ try {
 	const withdrawnId = withdrawnEntry.id;
 	for (const route of [
 		`entry/${withdrawnId}/index.html`,
+		`share/entry-${withdrawnId}.png`,
 		'archive/2026/12/01/index.html',
 		'page/2/index.html',
 	]) assert.equal(await exists(path.join(output, route)), false, `${route} is absent from static output`);

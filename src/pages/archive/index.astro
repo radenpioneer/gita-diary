@@ -5,4 +5,4 @@ import { getEntries } from '../../lib/entries';
 import { getArchiveYears } from '../../lib/reading-archive';
 const years = getArchiveYears(await getEntries());
 ---
-<Layout title="Arsip — Catatan"><ArchivePage title="Arsip" years={years} /></Layout>
+<Layout title="Arsip" description="Jelajahi tulisan Gita berdasarkan tanggal terbit."><ArchivePage title="Arsip" years={years} /></Layout>

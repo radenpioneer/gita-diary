@@ -1,6 +1,6 @@
 # Diary search and sharing handoff for Gita
 
-These decisions extend [RSS and discoverability](../gita-diary/issues/09-rss-and-discoverability.md). Implementation is pending. Use the same approved public entries and site identity as the reader. Gita retains editorial control without an extra writing or approval step.
+These decisions extend [RSS and discoverability](../gita-diary/issues/09-rss-and-discoverability.md). Use the same approved public entries and site identity as the reader. Gita retains editorial control without an extra writing or approval step.
 
 ## Search and sharing
 
@@ -30,3 +30,14 @@ Use Open Graph article metadata only on entries. Represent Gita as a Person with
 - Verify that private and placeholder builds produce no public discovery artifacts and that private or superseded content never enters public output.
 
 Google Search Console registration is separate.
+
+## Build and release
+
+`npm run build` remains the noindex placeholder. The public static build is opt-in: set
+`GITA_DIARY_APPROVED_SNAPSHOT` to the privacy-checked, authorized release array, set
+`GITA_DIARY_APPROVED_SITE_IDENTITY_JSON` to the approved identity, and run `npm run build:public`
+with a fresh ignored `GITA_DIARY_BUILD_DIR=.local/builds/release-<id>`. The command generates
+assets only; it does not read Notion, publish, schedule anything, or register Search Console.
+Never use a preview fixture or an unapproved draft as the public snapshot.
+
+Verify with `npm run test:discoverability` and `npm run test:withdrawal-build` before release.

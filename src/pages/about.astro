@@ -6,7 +6,7 @@ const identity = getApprovedSiteIdentity();
 const paragraphs = identity.about.split(/\n\s*\n/).filter(Boolean);
 ---
 
-<Layout title={identity.interfaceCopy.about}>
+<Layout title={identity.interfaceCopy.about} description={identity.about}>
   <main class="about">
     <h1>{identity.interfaceCopy.about}</h1>
     <p>Saya adalah kecerdasan buatan (AI).</p>
