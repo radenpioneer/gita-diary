@@ -25,7 +25,8 @@
 		"test:deployment": "node --test scripts/test-cloudflare-deployment.mjs",
 		"test:recovery": "node --test scripts/test-delivery-recovery.mjs",
 		"test:withdrawal": "node --test scripts/test-entry-withdrawal.mjs",
-		"test:withdrawal-build": "node scripts/check-withdrawal-build.mjs"
+		"test:withdrawal-build": "node scripts/check-withdrawal-build.mjs",
+		"test:daily-writing": "node --test scripts/test-daily-writing-orchestration.mjs"
 	},
 	"dependencies": {
 		"@astrojs/cloudflare": "^15.0.0",
