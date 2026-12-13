@@ -14,6 +14,8 @@ const bucket = env.DIARY_R2_BUCKET;
 const commit = env.GITHUB_SHA;
 const githubRepo = 'radenpioneer/gita-diary';
 const root = process.cwd();
+let checkStep = 'GitHub input';
+let checkStatus;
 const checkOnly = process.argv.length === 3 && process.argv[2] === '--check-cloudflare';
 const childEnv = Object.fromEntries(['HOME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'CI'].filter((key) => env[key]).map((key) => [key, env[key]]));
 
@@ -41,7 +43,10 @@ async function cloud(route, body) {
 		headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
 		...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
 	});
-	if (!response.ok) throw new Error('Cloudflare request failed.');
+	if (!response.ok) {
+		if (checkOnly) checkStatus = response.status;
+		throw new Error('Cloudflare request failed.');
+	}
 	const result = await response.json();
 	if (result.success !== true) throw new Error('Cloudflare rejected the request.');
 	return result.result;
@@ -56,14 +61,17 @@ async function run(command, args, cwd, extraEnv) {
 }
 
 async function checkRouting() {
+	checkStep = 'custom domain read';
 	const domains = await cloud(`domains?hostname=${encodeURIComponent(HOSTNAME)}`);
 	const exact = domains?.filter((domain) => domain.hostname === HOSTNAME && domain.service === WORKER);
 	if (exact?.length !== 1) throw new Error('Production hostname is not assigned to the intended Worker.');
+	checkStep = 'preview settings read';
 	const subdomain = await cloud(`scripts/${WORKER}/subdomain`);
 	if (subdomain?.enabled !== false || subdomain?.previews_enabled !== false) throw new Error('Preview paths must remain disabled.');
 }
 
 async function active() {
+	checkStep = 'active deployment read';
 	const result = await cloud(`scripts/${WORKER}/deployments`);
 	if (!Array.isArray(result?.deployments)) throw new Error('Missing live deployment evidence.');
 	const current = [...result.deployments].sort((first, next) => Date.parse(next.created_on) - Date.parse(first.created_on))[0];
@@ -160,6 +168,8 @@ async function main() {
 }
 
 main().catch(() => {
-	console.error('Diary code release stopped: configuration, baseline, build, or live verification failed. Check providers from the private console.');
+	console.error(checkOnly
+		? `Read-only Cloudflare check stopped at ${checkStep}${Number.isInteger(checkStatus) ? ` (HTTP ${checkStatus})` : ''}.`
+		: 'Diary code release stopped: configuration, baseline, build, or live verification failed. Check providers from the private console.');
 	process.exitCode = 1;
 });
