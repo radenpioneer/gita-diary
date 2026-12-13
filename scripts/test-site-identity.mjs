@@ -93,3 +93,11 @@ test('appearance choices stay within a fixed safe vocabulary and maintain readab
 	assert.ok(contrastRatio(getNavForeground(approved.accentColor), approved.accentColor) >= 4.5);
 	assert.equal(validateSiteIdentity({ ...approved, favicon: '/assets/anything.svg' }).valid, false);
 });
+
+test('a natural Indonesian disclosure can identify the digital role without naming AI', () => {
+	const about = 'Hai, aku asisten digital yang menulis catatan ini.';
+	const accepted = validateSiteIdentity({ ...DEFAULT_SITE_IDENTITY, about });
+	assert.equal(accepted.valid, true);
+	assert.equal(accepted.settings.about, about);
+	assert.equal(validateSiteIdentity({ ...DEFAULT_SITE_IDENTITY, about: 'Aku penulis manusia.' }).valid, false);
+});
