@@ -1,0 +1,37 @@
+name: Diary private analytics report
+on:
+  workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Read-only check of Cloudflare and the dedicated private Notion database
+        type: boolean
+        default: true
+  schedule:
+    - cron: '15 0 * * *'
+permissions:
+  contents: read
+jobs:
+  report:
+    if: >-
+      github.repository == 'radenpioneer/gita-diary' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || vars.DIARY_ANALYTICS_SCHEDULE_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    concurrency:
+      group: diary-private-analytics-report
+      cancel-in-progress: false
+    environment: diary-production
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: node scripts/report-private-analytics.mjs
+        env:
+          DIARY_REPORT_VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only }}
+          DIARY_PROBE_ZONE_ID: ${{ vars.ANALYTICS_ZONE_ID || secrets.ANALYTICS_ZONE_ID || vars.DIARY_ANALYTICS_ZONE_ID || secrets.DIARY_ANALYTICS_ZONE_ID }}
+          DIARY_PROBE_TOKEN: ${{ secrets.ANALYTICS_TOKEN || secrets.DIARY_ANALYTICS_TOKEN }}
+          DIARY_REPORT_NOTION_SOURCE: ${{ secrets.DIARY_ANALYTICS_NOTION_SOURCE }}
+          DIARY_REPORT_NOTION_TOKEN: ${{ secrets.NOTION_ANALYTICS_TOKEN }}
