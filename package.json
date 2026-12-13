@@ -10,6 +10,7 @@
 		"build": "astro build",
 		"test:analytics": "node scripts/check-readership-analytics.mjs",
 		"test:reader": "node scripts/check-reader-build.mjs",
+		"test:revisions": "node --test scripts/test-published-revisions.mjs",
 		"test:discoverability": "node scripts/check-discoverability.mjs",
 		"test:site-identity": "node --test scripts/test-site-identity.mjs",
 		"test:notion-publishing": "node --test scripts/test-notion-publishing.mjs",
