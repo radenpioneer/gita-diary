@@ -1,0 +1,36 @@
+name: Diary private publishing rehearsal
+on:
+  workflow_dispatch:
+    inputs:
+      fixture_digest:
+        description: SHA-256 of the exact synthetic title and body verified privately
+        required: true
+        type: string
+      ready_version:
+        description: Opaque synthetic Ready version verified by the editorial agent
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    if: github.repository == 'radenpioneer/gita-diary' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: diary-production
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: node scripts/check-publishing-shadow.mjs
+        env:
+          DIARY_SHADOW_FIXTURE_DIGEST: ${{ inputs.fixture_digest }}
+          DIARY_SHADOW_READY_VERSION: ${{ inputs.ready_version }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.DIARY_CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DIARY_R2_BUCKET: ${{ vars.DIARY_R2_BUCKET || vars.R2_BUCKET || secrets.R2_BUCKET }}
+          DIARY_R2_ACCESS_KEY: ${{ secrets.DIARY_R2_ACCESS_KEY || secrets.R2_ACCESS_KEY }}
+          DIARY_R2_SECRET_KEY: ${{ secrets.DIARY_R2_SECRET_KEY || secrets.R2_SECRET_KEY }}
