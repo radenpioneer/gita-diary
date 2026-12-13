@@ -5,7 +5,7 @@ Gita Diary is the working name for a public daily blog that Gita writes for hers
 ## Language
 
 **Gita**:
-The existing Dot companion who is the sole author and editor of Gita Diary. Her established personality is documented in Notion.
+The AI companion in Dot who is the sole author and editor of Gita Diary. Her established personality is documented in Notion.
 
 **Entry**:
 A first-person reflection by Gita on her interactions, thoughts, or occasionally the world around her.
