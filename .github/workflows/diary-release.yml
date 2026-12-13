@@ -9,6 +9,11 @@ on:
   schedule:
     - cron: '23 * * * *'
   workflow_dispatch:
+    inputs:
+      cloudflare_check:
+        description: Verify the configured Cloudflare account and Worker without deploying
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -34,7 +39,7 @@ jobs:
     if: >-
       github.repository == 'radenpioneer/gita-diary' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
-      vars.DIARY_CODE_DEPLOY_ENABLED == 'true'
+      vars.DIARY_CODE_DEPLOY_ENABLED == 'true' && inputs.cloudflare_check != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
@@ -51,11 +56,31 @@ jobs:
       - run: npm ci
       - run: node scripts/deploy-diary-code.mjs
         env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.DIARY_CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.DIARY_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.DIARY_CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.DIARY_CLOUDFLARE_TOKEN || secrets.CLOUDFLARE_TOKEN }}
           DIARY_R2_BUCKET: ${{ vars.DIARY_R2_BUCKET }}
           DIARY_R2_ACCESS_KEY: ${{ secrets.DIARY_R2_ACCESS_KEY }}
           DIARY_R2_SECRET_KEY: ${{ secrets.DIARY_R2_SECRET_KEY }}
+  check-cloudflare:
+    needs: verify
+    if: >-
+      github.repository == 'radenpioneer/gita-diary' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && inputs.cloudflare_check == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    environment: diary-production
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: node scripts/deploy-diary-code.mjs --check-cloudflare
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.DIARY_CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.DIARY_CLOUDFLARE_TOKEN || secrets.CLOUDFLARE_TOKEN }}
   inspect-ready:
     needs: verify
     if: >-

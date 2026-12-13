@@ -14,13 +14,21 @@ const bucket = env.DIARY_R2_BUCKET;
 const commit = env.GITHUB_SHA;
 const githubRepo = 'radenpioneer/gita-diary';
 const root = process.cwd();
+const checkOnly = process.argv.length === 3 && process.argv[2] === '--check-cloudflare';
 const childEnv = Object.fromEntries(['HOME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'CI'].filter((key) => env[key]).map((key) => [key, env[key]]));
 
-function requireConfig() {
+function requireCloudflareConfig() {
 	if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_REPOSITORY !== githubRepo || env.GITHUB_REF !== 'refs/heads/main' ||
-		!['push', 'workflow_dispatch', 'schedule'].includes(env.GITHUB_EVENT_NAME) || !/^[a-f0-9]{32}$/i.test(account ?? '') ||
-		!token || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket ?? '') ||
-		!env.DIARY_R2_ACCESS_KEY || !env.DIARY_R2_SECRET_KEY) throw new Error('Release config is unavailable.');
+		!/^[a-f0-9]{32}$/i.test(account ?? '') || !token) throw new Error('Cloudflare config is unavailable.');
+	if (checkOnly ? env.GITHUB_EVENT_NAME !== 'workflow_dispatch'
+		: process.argv.length !== 2 || !['push', 'workflow_dispatch', 'schedule'].includes(env.GITHUB_EVENT_NAME)) {
+		throw new Error('Invalid release trigger.');
+	}
+}
+
+function requireStoreConfig() {
+	if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket ?? '') ||
+		!env.DIARY_R2_ACCESS_KEY || !env.DIARY_R2_SECRET_KEY) throw new Error('Release store config is unavailable.');
 }
 
 function bounded(url, options = {}) {
@@ -28,6 +36,7 @@ function bounded(url, options = {}) {
 }
 
 async function cloud(route, body) {
+	if (checkOnly && body) throw new Error('The credentials check is read-only.');
 	const response = await bounded(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/${route}`, {
 		headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
 		...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
@@ -69,8 +78,14 @@ function baselineUrl(version) {
 }
 
 async function main() {
-	requireConfig();
+	requireCloudflareConfig();
 	await checkRouting();
+	if (checkOnly) {
+		await active();
+		console.log('Read-only Cloudflare check passed: correct Worker, primary domain, disabled previews, and one active release.');
+		return;
+	}
+	requireStoreConfig();
 	const r2 = new AwsClient({ accessKeyId: env.DIARY_R2_ACCESS_KEY, secretAccessKey: env.DIARY_R2_SECRET_KEY, service: 's3', region: 'auto' });
 	const scratch = await mkdtemp(path.join(tmpdir(), 'diary-code-'));
 	const out = `.local/builds/release-code-${randomUUID()}`;
