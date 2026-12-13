@@ -16,6 +16,6 @@ const page = Number(Astro.params.page);
 const entries = await getEntries();
 ---
 
-<Layout title={`Catatan · Halaman ${page}`}>
+<Layout title={`Catatan · Halaman ${page}`} description={`Tulisan Gita sebelumnya, halaman ${page}.`}>
   <DiaryIndex entries={entries} page={page} />
 </Layout>

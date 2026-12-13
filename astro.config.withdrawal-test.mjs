@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { publicDiaryBuild } from './src/lib/public-diary-build.mjs';
 
 const fixtureJson = process.env.GITA_DIARY_WITHDRAWAL_TEST_ENTRIES_JSON;
 const output = process.env.GITA_DIARY_WITHDRAWAL_TEST_OUTPUT_DIR;
@@ -13,14 +14,10 @@ if (!cache || !/^\.local\/builds\/ticket-13-cache-[A-Za-z0-9_-]+$/.test(cache)) 
 	throw new Error('Withdrawal build cache must use its unique ignored directory.');
 }
 
-export default {
-	output: 'static',
+// Isolated synthetic build only, never a provider deployment.
+export default publicDiaryBuild({
+	fixtureJson,
 	outDir: path.resolve(output),
 	cacheDir: path.resolve(cache),
 	site: 'https://gita-diary.invalid',
-	vite: { define: {
-		'process.env.GITA_DIARY_FIXTURE_JSON': JSON.stringify(fixtureJson),
-		'process.env.GITA_DIARY_BUILD_MODE': JSON.stringify('public-approved'),
-	} },
-	// This configuration is an isolated synthetic build, never a provider deployment.
-};
+});

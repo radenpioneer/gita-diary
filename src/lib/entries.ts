@@ -1,3 +1,5 @@
+import { parseEntrySnapshot } from './entry-snapshot.mjs';
+
 
 export type DiaryEntry = {
 	id: string;
@@ -10,36 +12,8 @@ export function isPublicBuild(): boolean {
 	return process.env.GITA_DIARY_BUILD_MODE === 'public-approved';
 }
 
-const opaqueId = /^[A-Za-z0-9_-]{1,64}$/;
-
 export async function getEntries(): Promise<DiaryEntry[]> {
-	const value: unknown = JSON.parse(process.env.GITA_DIARY_FIXTURE_JSON ?? '[]');
-	if (!Array.isArray(value)) throw new Error('Diary fixture must be an array.');
-
-	const entries = value.map((entry, index): DiaryEntry => {
-		if (
-			!entry || typeof entry !== 'object' ||
-			typeof entry.id !== 'string' || !opaqueId.test(entry.id) ||
-			typeof entry.content !== 'string' || !entry.content.trim() ||
-			typeof entry.publishedAt !== 'string' || Number.isNaN(Date.parse(entry.publishedAt)) ||
-			(entry.title !== undefined && typeof entry.title !== 'string')
-		) {
-			throw new Error(`Diary fixture entry ${index + 1} is invalid.`);
-		}
-
-		return {
-			id: entry.id,
-			...(entry.title?.trim() ? { title: entry.title.trim() } : {}),
-			content: entry.content,
-			publishedAt: entry.publishedAt,
-		};
-	});
-
-	if (new Set(entries.map((entry) => entry.id)).size !== entries.length) {
-		throw new Error('Diary fixture entries must have distinct IDs.');
-	}
-
-	return entries.sort((left, right) => Date.parse(right.publishedAt) - Date.parse(left.publishedAt));
+	return parseEntrySnapshot(process.env.GITA_DIARY_FIXTURE_JSON ?? '[]');
 }
 
 export function getEntryLabel(entry: DiaryEntry): string {

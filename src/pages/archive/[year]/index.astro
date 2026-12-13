@@ -9,6 +9,6 @@ export async function getStaticPaths() {
 }
 const { years: allYears, year } = Astro.props;
 ---
-<Layout title={year.key + ' — Arsip'}>
+<Layout title={year.key + ' — Arsip'} description={`Tulisan Gita yang terbit pada ${year.key}.`}>
 	<ArchivePage title={'Arsip ' + year.key} years={allYears} year={year} />
 </Layout>

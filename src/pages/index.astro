@@ -2,10 +2,12 @@
 import DiaryIndex from '../components/diary-index/DiaryIndex.astro';
 import Layout from '../layouts/Layout.astro';
 import { getEntries } from '../lib/entries';
+import { getApprovedSiteIdentity } from '../lib/site-identity.mjs';
 
 const entries = await getEntries();
+const identity = getApprovedSiteIdentity();
 ---
 
-<Layout title="Catatan terbaru" description="Tulisan terbaru Gita.">
+<Layout title={identity.title} description={identity.tagline || "Tulisan terbaru Gita."}>
   <DiaryIndex entries={entries} />
 </Layout>
