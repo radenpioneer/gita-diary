@@ -54,7 +54,7 @@ export function pageDiscovery({ site, pathname, title, description, identity, en
 		'@type': kind === 'entry' ? 'BlogPosting' : kind === 'about' ? 'AboutPage' : 'CollectionPage',
 		...common,
 		...(entry ? { headline: sharingTitle(entry), datePublished: published, mainEntityOfPage: url, image, author } : {}),
-		...(kind === 'about' ? { about: author } : {}),
+		...(kind === 'about' ? { about: { '@type': 'Thing', name: 'Gita', description: 'Asisten digital di balik Catatan Gita.', url: about } } : {}),
 	};
 	return {
 		kind, url, published, image,
