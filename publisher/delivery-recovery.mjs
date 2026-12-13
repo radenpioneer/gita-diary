@@ -37,8 +37,9 @@ function validNow(value) {
 /**
  * Recovery orchestration around the ticket-10 release handler. Adapters must make
  * event claims, fenced leases, retry counters, and alert dedupe atomic in durable storage.
- * `processSubmission` must recheck the live authorization and verify the currently
- * deployed artifact before deciding whether a new release is needed.
+ * `handleVerifiedEvent` is an internal handoff: its caller must already have verified the
+ * webhook signature and parsed a supported event type. `processSubmission` must recheck live
+ * authorization and verify the deployed artifact before deciding whether a new release is needed.
  */
 export function createDeliveryRecovery(adapters) {
   if (!completeAdapters(adapters)) throw new TypeError('Invalid recovery adapters');
@@ -46,17 +47,22 @@ export function createDeliveryRecovery(adapters) {
   if (!Number.isSafeInteger(threshold) || threshold < 1) throw new TypeError('Invalid failure threshold');
 
   async function safelyAlert(code, attempt, retryAt) {
-    const severity = attempt >= threshold ? 'persistent' : 'transient';
-    if (severity !== 'persistent' || typeof adapters.sendPrivateAlert !== 'function') return;
-    const alert = { code, severity, occurredAt: adapters.now(), retryAt };
-    if (!validNow(alert.occurredAt) || !validNow(alert.retryAt)) return;
-    // Only fixed codes and timestamps cross the private technical alert boundary.
-    if (!(await adapters.claimAlert({ code, attempt }))) return;
-    await adapters.sendPrivateAlert(alert);
+    if (attempt < threshold) return 'not-due';
+    const alert = { code, severity: 'persistent', occurredAt: adapters.now(), retryAt };
+    if (!validNow(alert.occurredAt) || !validNow(alert.retryAt)) return 'failed';
+    try {
+      // Only fixed codes and timestamps cross the private technical alert boundary.
+      if (!(await adapters.claimAlert({ code, attempt }))) return 'deduped';
+      await adapters.sendPrivateAlert(alert);
+      return 'sent';
+    } catch {
+      return 'failed';
+    }
   }
 
   async function processPage(pageId, { trigger, eventId, expectedVersion } = {}) {
     if (typeof pageId !== 'string' || !PAGE_ID.test(pageId)) return { status: 'ignored', reason: 'invalid-event' };
+    if (trigger === 'webhook' && (typeof eventId !== 'string' || !EVENT_ID.test(eventId))) return { status: 'ignored', reason: 'invalid-event' };
     if (eventId !== undefined && (typeof eventId !== 'string' || !EVENT_ID.test(eventId))) return { status: 'ignored', reason: 'invalid-event' };
     if (!['webhook', 'reconciliation'].includes(trigger)) return { status: 'ignored', reason: 'invalid-event' };
 
@@ -96,32 +102,51 @@ export function createDeliveryRecovery(adapters) {
       const attempt = Number.isSafeInteger(recorded?.attempt) && recorded.attempt > 0 ? recorded.attempt : 1;
       const retryAt = new Date(Date.parse(adapters.now()) + retryDelay(attempt)).toISOString();
       await adapters.scheduleRetry({ key, code: validCode, attempt, runAt: retryAt });
-      await safelyAlert(validCode, attempt, retryAt);
-      return { status: attempt >= threshold ? 'alerted' : 'retry', reason: validCode, retryAt };
+      const alert = await safelyAlert(validCode, attempt, retryAt);
+      return { status: 'retry-scheduled', reason: validCode, retryAt, alert };
     } catch {
-      return { status: 'retry', reason: 'recovery-state-unavailable' };
+      return { status: 'retry-unscheduled', reason: 'recovery-state-unavailable', alert: 'not-attempted' };
     }
   }
 
   return {
-    async handleEvent(event) {
-      if (!event || typeof event !== 'object') return { status: 'ignored', reason: 'invalid-event' };
+    /** Only call after upstream authentication and supported-event parsing have succeeded. */
+    async handleVerifiedEvent(event) {
+      if (!event || typeof event !== 'object' || typeof event.id !== 'string' || !EVENT_ID.test(event.id)
+        || typeof event.pageId !== 'string' || !PAGE_ID.test(event.pageId)) return { status: 'ignored', reason: 'invalid-event' };
       return processPage(event.pageId, { trigger: 'webhook', eventId: event.id });
     },
     async reconcile() {
+      const archiveFailure = async (code) => {
+        const failure = await noteFailure(code, 'archive');
+        return {
+          ...failure,
+          status: 'pending',
+          processed: 0,
+          skipped: 0,
+          pending: 1,
+          retryScheduled: failure.status === 'retry-scheduled' ? 1 : 0,
+          retryUnscheduled: failure.status === 'retry-unscheduled' ? 1 : 0,
+        };
+      };
       let snapshot;
       try { snapshot = await adapters.listArchive(); }
-      catch { return noteFailure('source-unavailable', 'archive'); }
-      if (!snapshot || snapshot.complete !== true || !Array.isArray(snapshot.entries)) return noteFailure('archive-incomplete', 'archive');
+      catch { return archiveFailure('source-unavailable'); }
+      if (!snapshot || snapshot.complete !== true || !Array.isArray(snapshot.entries)) return archiveFailure('archive-incomplete');
       const candidates = snapshot.entries.filter(validSubmission);
       let processed = 0;
       let skipped = snapshot.entries.length - candidates.length;
+      let pending = 0;
+      let retryScheduled = 0;
+      let retryUnscheduled = 0;
       for (const candidate of candidates) {
         const result = await processPage(candidate.pageId, { trigger: 'reconciliation', expectedVersion: candidate.version });
         if (['published', 'unchanged', 'needs-revision'].includes(result.status)) processed += 1;
+        else if (result.status === 'retry-scheduled') { pending += 1; retryScheduled += 1; }
+        else if (result.status === 'retry-unscheduled') { pending += 1; retryUnscheduled += 1; }
         else skipped += 1;
       }
-      return { status: 'complete', processed, skipped };
+      return { status: pending > 0 ? 'pending' : 'complete', processed, skipped, pending, retryScheduled, retryUnscheduled };
     },
   };
 }
