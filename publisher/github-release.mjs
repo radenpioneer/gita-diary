@@ -13,6 +13,22 @@ export function hash(value) {
 	return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
+// GitHub may not immediately associate the push with its squash-merged PR.
+export async function waitForMergedPr({ commit, repo, read, pause = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+	if (!COMMIT.test(commit)) throw new Error('Invalid release commit.');
+	for (const delay of [0, 2_000, 4_000, 8_000]) {
+		if (delay) await pause(delay);
+		const prs = await read();
+		if (!Array.isArray(prs)) throw new Error('Invalid merge association response.');
+		const matches = prs.filter(p => p?.merged_at && p.base?.ref === 'main' &&
+			p.base.repo?.full_name === repo && p.merge_commit_sha === commit &&
+			Number.isSafeInteger(p.number) && p.number > 0);
+		if (matches.length === 1) return matches[0].number;
+		if (matches.length > 1) throw new Error('Merge association is ambiguous.');
+	}
+	throw new Error('Cloud verification requires an exact merged PR.');
+}
+
 export function parseBaseline(value, activeVersion) {
 	if (!VERSION_ID.test(activeVersion) || value?.worker !== WORKER || value.origin !== PRIMARY_ORIGIN ||
 		value.version !== activeVersion || !COMMIT.test(value.commit) || !Array.isArray(value.entries) ||

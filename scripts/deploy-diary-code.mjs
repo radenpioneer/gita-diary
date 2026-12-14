@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AwsClient } from 'aws4fetch';
 import { validCloudReceipt, verificationRequest } from '../publisher/cloud-verification.mjs';
-import { adoptReleaseBaseline, deployCodeRelease, PROOF_PATH, VERSION_ID, WORKER } from '../publisher/github-release.mjs';
+import { adoptReleaseBaseline, deployCodeRelease, PROOF_PATH, VERSION_ID, waitForMergedPr, WORKER } from '../publisher/github-release.mjs';
 import { PRIMARY_ORIGIN } from '../src/lib/search-and-sharing.mjs';
 
 const env = process.env;
@@ -134,11 +134,7 @@ async function github(route, body) {
 
 async function mergedPrForCommit() {
 	if (!env.DIARY_VERIFY_GITHUB_TOKEN) throw new Error('Cloud verifier credentials missing.');
-	const prs = await github(`commits/${commit}/pulls`);
-	const candidates = prs.filter((p) => p.merged_at && p.base?.ref === 'main' &&
-		p.base.repo?.full_name === githubRepo && p.merge_commit_sha === commit && Number.isSafeInteger(p.number));
-	if (candidates.length !== 1) throw new Error('Cloud verification requires an exact merged PR.');
-	return candidates[0].number;
+	return waitForMergedPr({ commit, repo: githubRepo, read: () => github(`commits/${commit}/pulls`) });
 }
 
 async function waitForCloudReceipt({ pr, version, proof, r2 }) {
@@ -170,6 +166,7 @@ async function main() {
 	await checkPreviewSettings();
 	stagingStep = 'R2 configuration';
 	requireStoreConfig();
+	stagingStep = 'GitHub merge association';
 	const pr = stageOnly ? undefined : await mergedPrForCommit();
 	let promotedHere;
 	const r2 = new AwsClient({ accessKeyId: env.DIARY_R2_ACCESS_KEY, secretAccessKey: env.DIARY_R2_SECRET_KEY, service: 's3', region: 'auto' });
@@ -177,8 +174,11 @@ async function main() {
 	const out = `.local/builds/release-code-${randomUUID()}`;
 	try {
 		const adapters = {
-			commit, active, stageOnly,
+			commit, stageOnly,
+			active: async () => { stagingStep = 'active Cloudflare deployment read'; return active(); },
 			isLatestMain: async (sha) => {
+				stagingStep = 'GitHub main revision check';
+				if (env.DIARY_VERIFY_GITHUB_TOKEN) return (await github('git/ref/heads/main')).object?.sha === sha;
 				const response = await bounded(`https://api.github.com/repos/${githubRepo}/git/ref/heads/main`, {
 					headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'gita-diary-release' },
 				});
@@ -225,6 +225,7 @@ async function main() {
 				if (!response.ok) throw new Error('Immutable manifest write failed.');
 			},
 			promote: async ({ expected, candidate }) => {
+				stagingStep = 'Cloudflare promotion or rollback';
 				if (stageOnly) throw new Error('Staging never promotes a version.');
 				await checkPreviewSettings();
 				if (await active() !== expected) throw new Error('Live deployment changed before promotion.');
@@ -232,6 +233,7 @@ async function main() {
 				await cloud(`scripts/${WORKER}/deployments`, { strategy: 'percentage', versions: [{ version_id: candidate, percentage: 100 }] });
 			},
 			verify: async ({ version, proof, required }) => {
+				stagingStep = 'independent release proof';
 				if (await active() !== version) return false;
 				if (promotedHere === version) return required && waitForCloudReceipt({ pr, version, proof, r2 });
 				if (!required) return true;
@@ -278,6 +280,6 @@ main().catch(() => {
 		? `Read-only Cloudflare check stopped at ${checkStep}${Number.isInteger(checkStatus) ? ` (HTTP ${checkStatus})` : ''}.`
 		: stageOnly
 			? `Diary staging stopped at ${stagingStep}${publicStatuses ? ` (public HTTP ${publicStatuses})` : ''}.`
-			: 'Diary code release stopped: configuration, baseline, build, or live verification failed. Check providers from the private console.');
+			: `Diary code release stopped at ${stagingStep}. Check providers from the private console.`);
 	process.exitCode = 1;
 });
