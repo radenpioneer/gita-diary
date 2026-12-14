@@ -11,7 +11,8 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: '15 0 * * *'
+    - cron: '15 0 * * *' # 07:15 WIB
+    - cron: '47 0 * * *' # 07:47 WIB retry if the same day is not verified
 permissions:
   contents: read
 jobs:
