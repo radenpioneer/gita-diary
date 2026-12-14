@@ -123,6 +123,15 @@ export function createNotionReports({ source, token, request = fetch }) {
   return { check, lookup, write };
 }
 
+export async function publishAnalyticsDay({ day, notion, readWindow }) {
+  const existing = await notion.lookup(day);
+  if (existing?.properties?.['Status sumber']?.select?.name === 'Terverifikasi') {
+    return ['report-already-verified', false];
+  }
+  const report = await collectReport(day, readWindow);
+  return [await notion.write(day, report), !report];
+}
+
 const safeErrors = new Set(['missing-notion-config','notion-transport-unavailable','notion-access-denied','notion-operation-failed',
   'invalid-notion-response','unexpected-notion-destination','ambiguous-notion-destination','notion-write-unverified','missing-analytics-config']);
 async function main() {
@@ -148,8 +157,7 @@ async function main() {
   }
   if (env.DIARY_REPORT_VERIFY_ONLY !== 'false') throw new Error('invalid-run-mode');
   if (day < firstPublicDay) return ['first-complete-day-not-ready', false];
-  const report = await collectReport(day, options => readBlogAggregate({ ...cloudflare, ...options }));
-  return [await notion.write(day, report), !report];
+  return publishAnalyticsDay({ day, notion, readWindow: options => readBlogAggregate({ ...cloudflare, ...options }) });
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {

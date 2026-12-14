@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { collectReport, createNotionReports, previousWibDay } from './report-private-analytics.mjs';
+import { collectReport, createNotionReports, previousWibDay, publishAnalyticsDay } from './report-private-analytics.mjs';
 const id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const rowId = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 const day = '2026-12-13';
@@ -79,4 +79,22 @@ test('manual test is written by title with no day and never overwrites a dated r
     return reply({has_more:false,results:[row]});
   }});
   await assert.rejects(nope.write(day,verified,{smokeTitle:title}), /ambiguous-notion-destination/);
+});
+
+test('a later scheduled attempt leaves a verified daily report untouched', async () => {
+  const notion = {
+    lookup: async date => { assert.equal(date, day); return row; },
+    write: async () => assert.fail('no second write'),
+  };
+  assert.deepEqual(await publishAnalyticsDay({ day, notion, readWindow: async () => assert.fail('no second collection') }),
+    ['report-already-verified', false]);
+});
+
+test('a later attempt retries incomplete data for the same day', async () => {
+  const notion = {
+    lookup: async () => ({properties:{'Status sumber':{select:{name:'Tidak tersedia'}}}}),
+    write: async (date, report) => { assert.equal(date,day); assert.deepEqual(report,{total:0,origin:''}); return 'report-saved'; },
+  };
+  assert.deepEqual(await publishAnalyticsDay({ day, notion, readWindow: async () => ({groups:[]}) }),
+    ['report-saved', false]);
 });
