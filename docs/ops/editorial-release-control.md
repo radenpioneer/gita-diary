@@ -66,3 +66,19 @@ retention procedure is in place.
 This is a private backend capability, not an authenticated transport from
 Notion. It must not be driven from public GitHub comments, issues, workflow
 inputs, or any other channel visible to blog visitors.
+
+### Binding-only staging reader
+
+`publisher/private-r2-reader-worker.mjs` adapts a Workers R2 binding to the
+verified reader. It cannot approve, revoke, activate, stage objects or access
+Notion. It accepts one isolated `diary/private-reader/<name>/` prefix with
+`journal/<slot>.json` and `objects/<sha256>` under it. Its baseline is an
+explicit SHA-256 bundle digest. A malformed record, provider error or missing
+committed bundle fails closed. No route or deployment configuration is enabled.
+
+For a deployed rehearsal, mount it as a service binding on a disposable Worker
+without a route, workers.dev, or preview URLs. Provide only a synthetic
+baseline and synthetic journal in the isolated prefix. Check baseline, pending
+approval, activation, revocation, recovery, and readback in that environment
+before considering any production route. A binding-only reader is not itself
+an authenticated source-to-publisher handoff or a production cutover.
